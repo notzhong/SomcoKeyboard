@@ -20,7 +20,7 @@ Item {
     /** True while the Chinese candidate strip should occupy the keyboard top. */
     readonly property bool candidateBarVisible: InputEngine.hasComposition
                                                 && InputEngine.numCandidates > 0
-    readonly property int candidateStripHeight: 44
+    readonly property int candidateStripHeight: candidateStrip.implicitHeight
     readonly property int candidateStripGap: 8
 
     readonly property bool __isRootItem: root.parent !== null && root.parent.parent === null

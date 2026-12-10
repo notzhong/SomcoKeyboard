@@ -91,29 +91,11 @@ Item {
 
         Item { Layout.fillWidth: true }
 
-        Rectangle {
-            Layout.preferredWidth: 30
-            Layout.fillHeight: true
-            Layout.topMargin: 6
-            Layout.bottomMargin: 6
-            radius: 8
+        CandidatePagerButton {
+            glyph: "‹"
             visible: root.multiPage
-            color: ThemeManager.currentTheme.btnSpecialBackgroundColor
-            opacity: InputEngine.pageNumber > 0 ? 1.0 : 0.45
-
-            Text {
-                anchors.centerIn: parent
-                text: "‹"
-                color: ThemeManager.currentTheme.btnTextColor
-                font.pixelSize: 22
-                anchors.verticalCenterOffset: -1
-            }
-            MouseArea {
-                anchors.fill: parent
-                enabled: InputEngine.pageNumber > 0
-                cursorShape: Qt.PointingHandCursor
-                onClicked: InputEngine.pageCandidates(-1)
-            }
+            pagerEnabled: InputEngine.pageNumber > 0
+            onActivated: InputEngine.pageCandidates(-1)
         }
 
         Text {
@@ -127,29 +109,11 @@ Item {
             Layout.rightMargin: 4
         }
 
-        Rectangle {
-            Layout.preferredWidth: 30
-            Layout.fillHeight: true
-            Layout.topMargin: 6
-            Layout.bottomMargin: 6
-            radius: 8
+        CandidatePagerButton {
+            glyph: "›"
             visible: root.multiPage
-            color: ThemeManager.currentTheme.btnSpecialBackgroundColor
-            opacity: InputEngine.isLastPage ? 0.45 : 1.0
-
-            Text {
-                anchors.centerIn: parent
-                text: "›"
-                color: ThemeManager.currentTheme.btnTextColor
-                font.pixelSize: 22
-                anchors.verticalCenterOffset: -1
-            }
-            MouseArea {
-                anchors.fill: parent
-                enabled: !InputEngine.isLastPage
-                cursorShape: Qt.PointingHandCursor
-                onClicked: InputEngine.pageCandidates(1)
-            }
+            pagerEnabled: !InputEngine.isLastPage
+            onActivated: InputEngine.pageCandidates(1)
         }
     }
 }

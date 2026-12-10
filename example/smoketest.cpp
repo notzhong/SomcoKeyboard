@@ -249,6 +249,7 @@ int main(int argc, char **argv)
             bool okEscapeCancel = true;      // step 11: escape -> no composition
             bool okPaging = true;            // step 12: page down/up changes page
             bool okStrip = true;             // steps 7/8: strip grows/shrinks panel
+            bool okEnterStable = true;       // step 5: raw Enter does not insert text
         };
         StepState *state = new StepState;
         state->rootObj = rootObj;
@@ -349,7 +350,8 @@ int main(int argc, char **argv)
                 const QString before = state->tfObj->property("text").toString();
                 callKeyClick(state->engineObj, Qt::Key_Enter, "");
                 const QString after = state->tfObj->property("text").toString();
-                qDebug() << "  enter-stable=" << (before == after);
+                state->okEnterStable = (before == after);
+                qDebug() << "  enter-stable=" << state->okEnterStable;
                 break;
             }
             case 6: {
@@ -532,18 +534,26 @@ int main(int argc, char **argv)
                 const bool okPaging = state->okPaging;
                 const bool okPreedit = state->okPreedit;
                 const bool okStrip = state->okStrip;
+                const bool okEnterStable = state->okEnterStable;
+                // Pin the whole result, not just substrings: a stray newline
+                // or suffix must fail the smoke test.
+                const QString expected = "aHello" + zhText() + QChar(0x0a)
+                    + zhText() + zhWoPunct();
+                const bool okExact = (text == expected);
                 const bool allOk =
-                    okA && okHello && okZh && okNewline
+                    okA && okHello && okZh && okNewline && okExact
                     && okCand0 && okCommit && okPunct && okBackspace && okEscape
-                    && okPaging && okPreedit && okStrip;
+                    && okPaging && okPreedit && okStrip && okEnterStable;
                 qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
                          << " OK_zh=" << okZh << " OK_newline=" << okNewline
+                         << " OK_exact=" << okExact
                          << " OK_candidate0=" << okCand0
                          << " OK_preedit=" << okPreedit
                          << " OK_commit=" << okCommit
                          << " OK_punct=" << okPunct
                          << " OK_backspace=" << okBackspace
                          << " OK_escape=" << okEscape
+                         << " OK_enter=" << okEnterStable
                          << " OK_paging=" << okPaging
                          << " OK_strip=" << okStrip
                          << " ALL_OK=" << allOk;

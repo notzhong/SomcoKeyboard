@@ -11,23 +11,43 @@
 
 // Chinese punctuation (full-width) helpers. The vendored librime 1.5.3 has no
 // punctuator API, so ASCII punctuation in Chinese mode becomes its full-width
-// form, committed via commitText(). Explicit UTF-8 byte sequences on purpose:
-// this toolchain is unreliable with u/u16 literals; \x escapes are byte-exact.
+// form, committed via commitText(). Using QChar numeric values keeps the map
+// readable and byte-exact on every compiler.
 static QString fullWidthForm(char c)
 {
     switch (c) {
-    case ',': return QString::fromUtf8("\xef\xbc\x8c"); // U+FF0C
-    case '.': return QString::fromUtf8("\xe3\x80\x82"); // U+3002
-    case '!': return QString::fromUtf8("\xef\xbc\x81"); // U+FF01
-    case '?': return QString::fromUtf8("\xef\xbc\x9f"); // U+FF1F
-    case ';': return QString::fromUtf8("\xe3\x80\x81"); // U+3001
-    case ':': return QString::fromUtf8("\xef\xbc\x9a"); // U+FF1A
-    case '"': return QString::fromUtf8("\xef\xbc\x82"); // U+FF02
-    case '\'': return QString::fromUtf8("\xef\xbc\x87"); // U+FF07
-    case '(': return QString::fromUtf8("\xef\xbc\x88"); // U+FF08
-    case ')': return QString::fromUtf8("\xef\xbc\x89"); // U+FF09
-    case '-': return QString::fromUtf8("\xef\xbc\x8d"); // U+FF0D
-    case '/': return QString::fromUtf8("\xef\xbc\x8f"); // U+FF0F
+    case ',': return QString(QChar(0xFF0C)); // ，
+    case '.': return QString(QChar(0x3002)); // 。
+    case '!': return QString(QChar(0xFF01)); // ！
+    case '?': return QString(QChar(0xFF1F)); // ？
+    case ';': return QString(QChar(0xFF1B)); // ；
+    case ':': return QString(QChar(0xFF1A)); // ：
+    case '"': return QString(QChar(0xFF02)); // ＂
+    case '\'': return QString(QChar(0xFF07)); // ＇
+    case '(': return QString(QChar(0xFF08)); // （
+    case ')': return QString(QChar(0xFF09)); // ）
+    case '-': return QString(QChar(0xFF0D)); // －
+    case '/': return QString(QChar(0xFF0F)); // ／
+    case '@': return QString(QChar(0xFF20)); // ＠
+    case '#': return QString(QChar(0xFF03)); // ＃
+    case '%': return QString(QChar(0xFF05)); // ％
+    case '&': return QString(QChar(0xFF06)); // ＆
+    case '*': return QString(QChar(0xFF0A)); // ＊
+    case '+': return QString(QChar(0xFF0B)); // ＋
+    case '<': return QString(QChar(0xFF1C)); // ＜
+    case '>': return QString(QChar(0xFF1E)); // ＞
+    case '~': return QString(QChar(0xFF5E)); // ～
+    case '`': return QString(QChar(0xFF40)); // ｀
+    case '|': return QString(QChar(0xFF5C)); // ｜
+    case '{': return QString(QChar(0xFF5B)); // ｛
+    case '}': return QString(QChar(0xFF5D)); // ｝
+    case '$': return QString(QChar(0xFF04)); // ＄
+    case '=': return QString(QChar(0xFF1D)); // ＝
+    case '[': return QString(QChar(0xFF3B)); // ［
+    case ']': return QString(QChar(0xFF3D)); // ］
+    case '_': return QString(QChar(0xFF3F)); // ＿
+    case '\\': return QString(QChar(0xFF3C)); // ＼
+    case '^': return QString(QChar(0xFF3E)); // ＾
     default: return QString();
     }
 }
@@ -151,12 +171,17 @@ bool DeclarativeInputEngine::virtualKeyClick(Qt::Key key, const QString& text, Q
         switch (key)
         {
         case Qt::Key_Space:
+            if (d->lastSnapshot.composing)
+                return commitHighlighted();
+            // Not composing: fall through to the synthetic space event.
+            break;
         case Qt::Key_Enter:
         case Qt::Key_Return:
             if (d->lastSnapshot.composing)
                 return commitHighlighted();
-            // Not composing: fall through to pass-through (space / newline).
-            break;
+            // Newlines are only ever inserted through commitText(); never via
+            // a synthetic QKeyEvent.
+            return commitText(QString(1, QChar(0x0a)));
         case Qt::Key_Backspace:
             if (d->lastSnapshot.composing)
             {
