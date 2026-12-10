@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QStandardPaths>
+#include <QTextCharFormat>
 #include <QTimer>
 #include <qquickitem.h>
 #include <qquickwindow.h>
@@ -36,6 +37,31 @@ static QString fullWidthForm(char c)
 static bool isFullWidthPunct(char c)
 {
     return !fullWidthForm(c).isEmpty();
+}
+
+// Publish the rime preedit to the focused text item as an IME marked string.
+// The candidate strip shows candidates, not the typed pinyin, so without
+// this the composition would be invisible. An empty string clears the
+// marked text after commit/cancel.
+static void sendPreeditToFocus(const QString& text)
+{
+    QObject* target = QGuiApplication::focusObject();
+    if (!target)
+        return;
+
+    QList<QInputMethodEvent::Attribute> attributes;
+    if (!text.isEmpty())
+    {
+        QTextCharFormat format;
+        format.setUnderlineStyle(QTextCharFormat::SingleUnderline);
+
+        attributes.append(QInputMethodEvent::Attribute(
+            QInputMethodEvent::TextFormat, 0, text.length(), format));
+        attributes.append(QInputMethodEvent::Attribute(
+            QInputMethodEvent::Cursor, text.length(), 1, QVariant()));
+    }
+    QInputMethodEvent event(text, attributes);
+    QCoreApplication::sendEvent(target, &event);
 }
 
 /**
@@ -268,10 +294,19 @@ void DeclarativeInputEngine::refreshSnapshot()
         snap = RimeEngine::instance().snapshot();
     // Otherwise snap stays at its defaults (idle, no candidates).
 
+    // Publish the new snapshot *before* emitting the change signals: QML
+    // bindings and signal handlers re-read the properties synchronously
+    // while the signal is being emitted, so they must already see the new
+    // values (otherwise e.g. hasComposition stays stale in QML).
+    d->lastSnapshot = snap;
+
     if (snap.composing != old.composing)
         emit hasCompositionChanged();
     if (snap.preedit != old.preedit)
+    {
+        sendPreeditToFocus(snap.preedit);
         emit preeditChanged();
+    }
     if (snap.candidates != old.candidates)
         emit candidatesChanged();
     if (snap.highlighted != old.highlighted)
@@ -280,12 +315,14 @@ void DeclarativeInputEngine::refreshSnapshot()
         emit numCandidatesChanged();
     if (snap.pageSize != old.pageSize)
         emit pageSizeChanged();
+    if (snap.pageNumber != old.pageNumber)
+        emit pageNumberChanged();
+    if (snap.isLastPage != old.isLastPage)
+        emit isLastPageChanged();
     if (snap.selectKeys != old.selectKeys)
         emit selectKeysChanged();
     if (snap.schemaName != old.schemaName)
         emit schemaNameChanged();
-
-    d->lastSnapshot = snap;
 }
 
 DeclarativeInputEngine::LanguageMode DeclarativeInputEngine::languageMode() const
@@ -321,6 +358,16 @@ int DeclarativeInputEngine::numCandidates() const
 int DeclarativeInputEngine::pageSize() const
 {
     return d->lastSnapshot.pageSize;
+}
+
+int DeclarativeInputEngine::pageNumber() const
+{
+    return d->lastSnapshot.pageNumber;
+}
+
+bool DeclarativeInputEngine::isLastPage() const
+{
+    return d->lastSnapshot.isLastPage;
 }
 
 QString DeclarativeInputEngine::selectKeys() const
@@ -409,6 +456,18 @@ bool DeclarativeInputEngine::commitCandidate(int index)
         return false;
     refreshSnapshot();
     return true;
+}
+
+bool DeclarativeInputEngine::pageCandidates(int delta)
+{
+    if (d->languageMode != LanguageMode::Chinese || !d->rimeReady
+        || !d->lastSnapshot.composing)
+        return false;
+    const int before = d->lastSnapshot.pageNumber;
+    if (!RimeEngine::instance().page(delta))
+        return false;
+    refreshSnapshot();
+    return d->lastSnapshot.pageNumber != before;
 }
 
 bool DeclarativeInputEngine::commitHighlighted()

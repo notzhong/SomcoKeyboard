@@ -8,9 +8,11 @@ Terms for the Chinese input method work on branch `chinese`.
 
 **Composition** — rime's in-progress pinyin string, not yet committed. Shown to the user as the preedit.
 
-**Preedit** — the live pinyin buffer (`context.composition.preedit`); displayed in the candidate popup area.
+**Preedit** — the live pinyin buffer (`context.composition.preedit`); shown as marked text in the focused field.
 
-**Candidate** — one word/character option for the current pinyin (e.g. `wo` → 我, 喔, 窝…); listed in the candidate popup.
+**Candidate** — one word/character option for the current pinyin (e.g. `wo` → 我, 喔, 窝…); listed in the candidate strip.
+
+**Candidate strip** — the inline row at the top of the keyboard showing the current rime page; the keyboard grows by the strip height while composing.
 
 **Commit** — converting the composition (selected, or first if none) into real text inserted into the focused item.
 

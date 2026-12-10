@@ -17,6 +17,12 @@ Item {
     /*! \internal */
     property bool autoCapitalize: false
 
+    /** True while the Chinese candidate strip should occupy the keyboard top. */
+    readonly property bool candidateBarVisible: InputEngine.hasComposition
+                                                && InputEngine.numCandidates > 0
+    readonly property int candidateStripHeight: 44
+    readonly property int candidateStripGap: 8
+
     readonly property bool __isRootItem: root.parent !== null && root.parent.parent === null
 
     function showKeyPopup(keyButton) {
@@ -33,8 +39,9 @@ Item {
 
     objectName: "inputPanel"
     width: parent.width
-    height: 340
+    height: 340 + (candidateBarVisible ? candidateStripHeight + candidateStripGap : 0)
     onYChanged: InputEngine.setKeyboardRectangle(Qt.rect(x, y, width, height))
+    onHeightChanged: InputEngine.setKeyboardRectangle(Qt.rect(x, y, width, height))
     onActiveChanged: {
         if (alternativesKeyPopup.visible && !active)
             alternativesKeyPopup.visible = false
@@ -124,14 +131,6 @@ Item {
         z: 100
     }
 
-    CandidatePopup {
-        id: candidatePopup
-        inputPanel: root
-        keyboardRect: keyboardRect
-
-        z: 100
-    }
-
     Rectangle {
         anchors.fill: parent
         visible: alternativesKeyPopup.visible
@@ -160,12 +159,34 @@ Item {
             color: ThemeManager.currentTheme.backgroundColor
             radius: 12
 
+            CandidateStrip {
+                id: candidateStrip
+                objectName: "candidateStrip"
+
+                visible: root.candidateBarVisible
+                anchors {
+                    top: parent.top
+                    left: parent.left
+                    right: parent.right
+                    topMargin: root.margins
+                    leftMargin: root.margins
+                    rightMargin: root.margins
+                }
+                height: root.candidateStripHeight
+            }
+
             Loader {
                 id: layoutLoader
 
                 anchors {
-                    fill: parent
-                    margins: root.margins
+                    top: candidateStrip.visible ? candidateStrip.bottom : parent.top
+                    left: parent.left
+                    right: parent.right
+                    bottom: parent.bottom
+                    topMargin: candidateStrip.visible ? root.candidateStripGap : root.margins
+                    leftMargin: root.margins
+                    rightMargin: root.margins
+                    bottomMargin: root.margins
                 }
             }
         }

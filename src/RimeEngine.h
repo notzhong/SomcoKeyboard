@@ -46,6 +46,8 @@ public:
         int highlighted = 0;
         int numCandidates = 0;
         int pageSize = 0;
+        int pageNumber = 0;
+        bool isLastPage = true;
         QString selectKeys;
         // Each element is a QVariantMap { "text": QString, "comment": QString }.
         QList<QVariant> candidates;
@@ -93,6 +95,16 @@ public:
      * @return the committed text, or an empty string on error.
      */
     QString select(int pageIndexPath);
+
+    /**
+     * @brief Flips the candidate menu by \a delta pages.
+     * @param delta -1 for the previous page, +1 for the next page.
+     * @return true if rime accepted the paging key.
+     *
+     * Sends the X11 Page_Up / Page_Down keysyms, which librime's Selector
+     * handles natively (src/rime/gear/selector.cc).
+     */
+    bool page(int delta);
 
     /**
      * @brief Clears the composition and re-simulates \a pinyin.

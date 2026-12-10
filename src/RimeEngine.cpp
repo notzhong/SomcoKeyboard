@@ -98,6 +98,16 @@ QString RimeEngine::select(int pageIndex)
     return commit();
 }
 
+bool RimeEngine::page(int delta)
+{
+    if (!m_api || m_session == 0 || delta == 0)
+        return false;
+    // X11 keysyms: XK_Prior (Page_Up) / XK_Next (Page_Down). The Selector
+    // processor in librime 1.5.3 handles both directly.
+    const int keycode = delta < 0 ? 0xff55 : 0xff56;
+    return m_api->process_key(m_session, keycode, 0) != 0;
+}
+
 QString RimeEngine::resimulate(const QString &newPinyin)
 {
     if (!m_api || m_session == 0)
@@ -191,6 +201,8 @@ RimeEngine::Snapshot RimeEngine::snapshot() const
     if (gotCtx)
     {
         s.pageSize = ctx.menu.page_size;
+        s.pageNumber = ctx.menu.page_no;
+        s.isLastPage = ctx.menu.is_last_page != 0;
         s.numCandidates = ctx.menu.num_candidates;
         s.highlighted = ctx.menu.highlighted_candidate_index;
         s.selectKeys = ctx.menu.select_keys ? QString::fromLatin1(ctx.menu.select_keys) : QString();

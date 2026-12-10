@@ -88,6 +88,21 @@ bool callCommitCandidate(QObject *engineObj, int index)
 #endif
 }
 
+// Call the Q_INVOKABLE pageCandidates(int) on the InputEngine.
+bool callPageCandidates(QObject *engineObj, int delta)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "pageCandidates", delta);
+#else
+    return QMetaObject::invokeMethod(engineObj, "pageCandidates",
+                                      Qt::AutoConnection,
+                                      QGenericReturnArgument(),
+                                      QGenericArgument("int", &delta));
+#endif
+}
+
 // Call the Q_INVOKABLE commitHighlighted on the InputEngine.
 bool callCommitHighlighted(QObject *engineObj)
 {
@@ -218,20 +233,25 @@ int main(int argc, char **argv)
 
         struct StepState
         {
+            QObject *rootObj = nullptr;
             QObject *tfObj = nullptr;
             QObject *engineObj = nullptr;
             int step = 0;
-            const int totalSteps = 12; // 0..11 (0-5 EN, 6-11 ZH diagnostic)
+            const int totalSteps = 13; // 0..12 (0-5 EN, 6-12 ZH diagnostic)
 
             // [Unit C] Pinned ZH assertions, set in their respective steps.
             bool okCandidate0 = true;        // step 7: candidate[0] == 你好
+            bool okPreedit = true;           // step 7/8: marked text while composing
             bool okCommitDelta = true;       // step 8: commitHighlighted delta == 你好
             bool okPunctDelta = true;        // step 9: punctuation delta == 我。
             bool okBackspaceShrunk = true;   // step 10: preedit shrinks after backspace
             bool okBackspaceCandidate = true;// step 10: candidate[0] == 你哈
             bool okEscapeCancel = true;      // step 11: escape -> no composition
+            bool okPaging = true;            // step 12: page down/up changes page
+            bool okStrip = true;             // steps 7/8: strip grows/shrinks panel
         };
         StepState *state = new StepState;
+        state->rootObj = rootObj;
         state->tfObj = tfObj;
         state->engineObj = engineObj;
 
@@ -352,6 +372,30 @@ int main(int argc, char **argv)
                     callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
                 printSnapshot();
                 state->okCandidate0 = (firstCandidateText(state->engineObj) == zhText());
+                state->okPreedit = state->tfObj->property("inputMethodComposing").toBool();
+                qDebug() << "  [ZH] inputMethodComposing=" << state->okPreedit;
+                // The inline candidate strip must grow the keyboard by
+                // 44px strip + 8px gap while the composition is active.
+                {
+                    QObject *panel =
+                        state->rootObj->property("panel").value<QObject*>();
+                    QObject *strip = panel
+                        ? panel->findChild<QObject*>("candidateStrip")
+                        : nullptr;
+                    const bool stripOk =
+                        panel && strip
+                        && qFuzzyCompare(panel->property("height").toDouble(), 392.0)
+                        && strip->property("visible").toBool()
+                        && qFuzzyCompare(strip->property("height").toDouble(), 44.0);
+                    qDebug() << "  [strip] panelHeight="
+                             << (panel ? panel->property("height") : QVariant())
+                             << " visible="
+                             << (strip ? strip->property("visible") : QVariant())
+                             << " stripHeight="
+                             << (strip ? strip->property("height") : QVariant())
+                             << " ok=" << stripOk;
+                    state->okStrip = stripOk;
+                }
                 break;
             }
             case 8: {
@@ -364,6 +408,21 @@ int main(int argc, char **argv)
                          << " delta=[" << displayNewlines(delta) << "]";
                 printSnapshot();
                 state->okCommitDelta = (ch && (delta == zhText()));
+                state->okPreedit = state->okPreedit
+                    && !state->tfObj->property("inputMethodComposing").toBool();
+                // After the commit the strip disappears and the panel shrinks
+                // back to its idle height.
+                {
+                    QObject *panel =
+                        state->rootObj->property("panel").value<QObject*>();
+                    QObject *strip = panel
+                        ? panel->findChild<QObject*>("candidateStrip")
+                        : nullptr;
+                    state->okStrip = state->okStrip
+                        && panel && strip
+                        && qFuzzyCompare(panel->property("height").toDouble(), 340.0)
+                        && !strip->property("visible").toBool();
+                }
                 break;
             }
             case 9: {
@@ -418,7 +477,36 @@ int main(int argc, char **argv)
                 qDebug() << "  [ZH] escape dispatch=" << esc;
                 printSnapshot();
                 state->okEscapeCancel = (esc && !snapshotComposing(state->engineObj));
-                // Leave in Chinese mode; switch back to English so raw Enter is stable.
+                break;
+            }
+            case 12: {
+                // [ZH] Paging: compose "ni", page forward, then back. The
+                // candidate strip's ‹ › buttons call this Q_INVOKABLE.
+                callKeyClick(state->engineObj, Qt::Key_N, "n");
+                callKeyClick(state->engineObj, Qt::Key_I, "i");
+                printSnapshot();
+                const int pageBefore = state->engineObj->property("pageNumber").toInt();
+                const QString candBefore = firstCandidateText(state->engineObj);
+                const bool down = callPageCandidates(state->engineObj, 1);
+                const int pageAfterDown = state->engineObj->property("pageNumber").toInt();
+                const QString candDown = firstCandidateText(state->engineObj);
+                printSnapshot();
+                const bool up = callPageCandidates(state->engineObj, -1);
+                const int pageAfterUp = state->engineObj->property("pageNumber").toInt();
+                const QString candUp = firstCandidateText(state->engineObj);
+                printSnapshot();
+                qDebug() << "  [ZH] paging down=" << down << " page" << pageBefore
+                         << "->" << pageAfterDown << " cand=[" << candBefore
+                         << "]->[" << candDown << "]";
+                qDebug() << "  [ZH] paging up=" << up << " page" << pageAfterDown
+                         << "->" << pageAfterUp << " cand=[" << candUp << "]";
+                state->okPaging = (pageBefore == 0 && down && pageAfterDown == 1
+                                   && candDown != candBefore
+                                   && up && pageAfterUp == 0
+                                   && candUp == candBefore);
+                // Clean up: cancel "ni" and return to English so the final
+                // text assertions remain deterministic.
+                callCancelComposition(state->engineObj);
                 callSwitchLanguage(state->engineObj);
                 break;
             }
@@ -441,16 +529,23 @@ int main(int argc, char **argv)
                 const bool okBackspace = state->okBackspaceShrunk &&
                                          state->okBackspaceCandidate;
                 const bool okEscape = state->okEscapeCancel;
+                const bool okPaging = state->okPaging;
+                const bool okPreedit = state->okPreedit;
+                const bool okStrip = state->okStrip;
                 const bool allOk =
                     okA && okHello && okZh && okNewline
-                    && okCand0 && okCommit && okPunct && okBackspace && okEscape;
+                    && okCand0 && okCommit && okPunct && okBackspace && okEscape
+                    && okPaging && okPreedit && okStrip;
                 qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
                          << " OK_zh=" << okZh << " OK_newline=" << okNewline
                          << " OK_candidate0=" << okCand0
+                         << " OK_preedit=" << okPreedit
                          << " OK_commit=" << okCommit
                          << " OK_punct=" << okPunct
                          << " OK_backspace=" << okBackspace
                          << " OK_escape=" << okEscape
+                         << " OK_paging=" << okPaging
+                         << " OK_strip=" << okStrip
                          << " ALL_OK=" << allOk;
                 delete state;
                 QCoreApplication::exit(allOk ? 0 : 1);

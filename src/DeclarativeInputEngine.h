@@ -63,7 +63,7 @@ class DeclarativeInputEngine : public QObject
     /**
      * Candidates of the current page, as a list of maps:
      * [ { "text": candidate text, "comment": pinyin/comment }, ... ].
-     * Drives the candidate popup.
+     * Drives the inline candidate strip.
      */
     Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged FINAL)
 
@@ -75,6 +75,12 @@ class DeclarativeInputEngine : public QObject
 
     /** Number of candidates shown per page. */
     Q_PROPERTY(int pageSize READ pageSize NOTIFY pageSizeChanged FINAL)
+
+    /** 0-based index of the visible candidate page. */
+    Q_PROPERTY(int pageNumber READ pageNumber NOTIFY pageNumberChanged FINAL)
+
+    /** True when the visible candidate page is the last one. */
+    Q_PROPERTY(bool isLastPage READ isLastPage NOTIFY isLastPageChanged FINAL)
 
     /** Digit key bindings used to select the current page's candidates. */
     Q_PROPERTY(QString selectKeys READ selectKeys NOTIFY selectKeysChanged FINAL)
@@ -213,6 +219,11 @@ public:
      */
     Q_INVOKABLE bool commitCandidate(int index);
     /**
+     * Flips the candidate menu by \a delta pages (-1 previous, +1 next).
+     * \return true if the visible page changed.
+     */
+    Q_INVOKABLE bool pageCandidates(int delta);
+    /**
      * Commits the currently highlighted candidate (as SPACE/ENTER would).
      * \return true if a candidate was committed.
      */
@@ -245,6 +256,10 @@ public:
     int numCandidates() const;
 
     int pageSize() const;
+
+    int pageNumber() const;
+
+    bool isLastPage() const;
 
     QString selectKeys() const;
 
@@ -284,6 +299,10 @@ signals:
     void numCandidatesChanged();
     /** Emitted when the page size changes. */
     void pageSizeChanged();
+    /** Emitted when the visible candidate page changes. */
+    void pageNumberChanged();
+    /** Emitted when the last-page state changes. */
+    void isLastPageChanged();
     /** Emitted when the candidate select keys change. */
     void selectKeysChanged();
     /** Emitted when the active schema name changes. */
