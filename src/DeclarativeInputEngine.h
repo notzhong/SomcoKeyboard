@@ -12,7 +12,9 @@
 #pragma once
 
 #include <QObject>
+#include <QMetaType>
 #include <QRect>
+#include <QVariant>
 #include <qqml.h>
 
 struct DeclarativeInputEnginePrivate;
@@ -47,6 +49,42 @@ class DeclarativeInputEngine : public QObject
 
     /** Whether the keyboard automatically capitalizes the first letter of a sentence. */
     Q_PROPERTY(bool autoCapitalize READ isAutoCapitalize WRITE setAutoCapitalize NOTIFY isAutoCapitalizeChanged)
+
+    // --- Chinese (pinyin) input state ---------------------------------------
+    /** The active input language. \sa LanguageMode */
+    Q_PROPERTY(LanguageMode languageMode READ languageMode NOTIFY languageModeChanged FINAL)
+
+    /** True while a pinyin composition is in progress. */
+    Q_PROPERTY(bool hasComposition READ hasComposition NOTIFY hasCompositionChanged FINAL)
+
+    /** The in-progress pinyin string (preedit). */
+    Q_PROPERTY(QString preedit READ preedit NOTIFY preeditChanged FINAL)
+
+    /**
+     * Candidates of the current page, as a list of maps:
+     * [ { "text": candidate text, "comment": pinyin/comment }, ... ].
+     * Drives the candidate popup.
+     */
+    Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged FINAL)
+
+    /** Index of the highlighted candidate within the current page. */
+    Q_PROPERTY(int highlightedIndex READ highlightedIndex NOTIFY highlightedIndexChanged FINAL)
+
+    /** Number of candidates on the current page. */
+    Q_PROPERTY(int numCandidates READ numCandidates NOTIFY numCandidatesChanged FINAL)
+
+    /** Number of candidates shown per page. */
+    Q_PROPERTY(int pageSize READ pageSize NOTIFY pageSizeChanged FINAL)
+
+    /** Digit key bindings used to select the current page's candidates. */
+    Q_PROPERTY(QString selectKeys READ selectKeys NOTIFY selectKeysChanged FINAL)
+
+    /** Name of the active rime schema (e.g. "pinyin"). */
+    Q_PROPERTY(QString schemaName READ schemaName NOTIFY schemaNameChanged FINAL)
+
+    /** True once the rime engine has initialized (Chinese input is ready). */
+    Q_PROPERTY(bool rimeReady READ rimeReady NOTIFY rimeReadyChanged FINAL)
+
     // clang-format on
 
 public:
@@ -67,6 +105,13 @@ public:
         CapsLock
     };
     Q_ENUM(ShiftState)
+
+    enum LanguageMode
+    {
+        English,  ///< Latin letters only (ASCII pass-through).
+        Chinese   ///< Pinyin composition via the rime engine.
+    };
+    Q_ENUM(LanguageMode)
 
     /**
      * Constructs a declarative input engine with the given parent.
@@ -146,11 +191,66 @@ public:
     Q_INVOKABLE bool virtualKeyClick(Qt::Key key, const QString& text, Qt::KeyboardModifiers modifiers);
 
     /**
+      * Commits a precomposed string to the focused text item via a QInputMethodEvent
+      * (the IME CommitCharacter path). This is the correct way to insert multi-character
+      * text (e.g. Chinese candidates) that a single QKeyEvent cannot express.
+      * \param text The commit string to insert (may be multi-char, including newline).
+      * \return true if the event was delivered/accepted by the focused item.
+    */
+    Q_INVOKABLE bool commitText(const QString& text);
+    /**
+     * Toggles between English and Chinese (pinyin) input modes.
+     * Switching to Chinese lazily initializes the rime engine (librime).
+     * If the rime data cannot be found, a warning is emitted and the engine
+     * remains in English mode.
+     */
+    Q_INVOKABLE void switchLanguage();
+    /**
+     * Selects and commits the candidate at the given index within the current
+     * candidate page (0-based, matches InputEngine.selectKeys order).
+     * \param index 0-based candidate index within the current page.
+     * \return true if a candidate was committed.
+     */
+    Q_INVOKABLE bool commitCandidate(int index);
+    /**
+     * Commits the currently highlighted candidate (as SPACE/ENTER would).
+     * \return true if a candidate was committed.
+     */
+    Q_INVOKABLE bool commitHighlighted();
+    /**
+     * Cancels the current pinyin composition (as ESCAPE would).
+     */
+    Q_INVOKABLE void cancelComposition();
+
+    /**
      * Informs the engine about the current keyboard rectangle. This should be
      * called whenever the keyboard's geometry changes (e.g., during resizing
      * or repositioning).
      */
     Q_INVOKABLE void setKeyboardRectangle(const QRect& Rect);
+
+
+    // --- Chinese (pinyin) property accessors -----------------------------------
+
+    LanguageMode languageMode() const;
+
+    bool hasComposition() const;
+
+    QString preedit() const;
+
+    QVariantList candidates() const;
+
+    int highlightedIndex() const;
+
+    int numCandidates() const;
+
+    int pageSize() const;
+
+    QString selectKeys() const;
+
+    QString schemaName() const;
+
+    bool rimeReady() const;
 
 signals:
     /** Emitted when the keyboard rectangle changes. */
@@ -170,11 +270,32 @@ signals:
 
     /** Emitted when the auto-capitalization setting changes. */
     void isAutoCapitalizeChanged();
+    /** Emitted when the language mode changes. */
+    void languageModeChanged();
+    /** Emitted when the pinyin composition state changes. */
+    void hasCompositionChanged();
+    /** Emitted when the preedit changes. */
+    void preeditChanged();
+    /** Emitted when the candidate list changes. */
+    void candidatesChanged();
+    /** Emitted when the highlighted candidate index changes. */
+    void highlightedIndexChanged();
+    /** Emitted when the number of candidates changes. */
+    void numCandidatesChanged();
+    /** Emitted when the page size changes. */
+    void pageSizeChanged();
+    /** Emitted when the candidate select keys change. */
+    void selectKeysChanged();
+    /** Emitted when the active schema name changes. */
+    void schemaNameChanged();
+    /** Emitted when the rime readiness state changes. */
+    void rimeReadyChanged();
 
 private:
     DeclarativeInputEnginePrivate* d;
 
     friend struct DeclarativeInputEnginePrivate;
+    void refreshSnapshot();
 
 private slots:
     /**

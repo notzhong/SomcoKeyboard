@@ -110,3 +110,10 @@ compile_commands.json
 # Qt Creator backups
 
 # End of https://www.gitignore.io/api/qt,qml,c++,qtcreator
+
+# Vendored librime 1.5.3 (80MB binaries) — not tracked. See scripts/fetch_rime.sh
+librime/
+
+# temporary dirs created by scripts/fetch_rime.sh
+.rime-src/
+.rime-install/

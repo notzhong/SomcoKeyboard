@@ -87,9 +87,26 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   Qt::QuickPrivate
 )
 
+# ---------------------------------------------------------------------------
+# Librime (vendored) — Chinese (pinyin) input mode.
+#
+# The plugin depends on the vendored librime 1.5.3 (librime.so.1) and its
+# rime-data directory. Both are placed next to the plugin (see the POST_BUILD
+# / install rules below) and resolved at runtime via an $ORIGIN RPATH.
+# ---------------------------------------------------------------------------
+set(LIBRIME_DIR "${CMAKE_SOURCE_DIR}/librime")
+set(LIBRIME_LIB "${LIBRIME_DIR}/lib/librime.so.1.5.3")
+set(LIBRIME_DATA "${LIBRIME_DIR}/share/rime-data")
+
+target_include_directories(${PROJECT_NAME} PRIVATE "${LIBRIME_DIR}/include")
+target_link_libraries(${PROJECT_NAME} PRIVATE "${LIBRIME_LIB}")
+
 set_target_properties(${PROJECT_NAME} PROPERTIES
   OUTPUT_NAME somcokeyboard
   DEBUG_POSTFIX d
+  # Runtime: librime.so.1 and rime-data live in the plugin's own directory.
+  BUILD_RPATH "$ORIGIN"
+  INSTALL_RPATH "$ORIGIN"
 )
 
 if(INSTALL_PLUGINSDIR)
@@ -108,6 +125,28 @@ else()
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/platforminputcontexts"
   )
 endif()
+
+# Place the vendored librime.so.1 (as a relative symlink to .so.1.5.3) and the
+# rime-data directory next to the built plugin so that the $ORIGIN RPATH resolves
+# them at runtime. Must be derived AFTER the output directory is finalized: on
+# Qt 6, QML-module targets have LIBRARY_OUTPUT_DIRECTORY pre-set to
+# <binary>/QtQuick/<Module> and only the block above overrides it.
+get_property(_plugin_outdir TARGET ${PROJECT_NAME} PROPERTY LIBRARY_OUTPUT_DIRECTORY)
+if(NOT _plugin_outdir)
+  set(_plugin_outdir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/platforminputcontexts")
+endif()
+if(NOT _plugin_outdir MATCHES "^/")
+  set(_plugin_outdir "${CMAKE_CURRENT_BINARY_DIR}/${_plugin_outdir}")
+endif()
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+  COMMENT "Placing vendored librime.so.1 + rime-data next to the plugin"
+  COMMAND ${CMAKE_COMMAND} -E copy "${LIBRIME_LIB}" "${_plugin_outdir}/"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${LIBRIME_DATA}" "${_plugin_outdir}/rime-data"
+  COMMAND ${CMAKE_COMMAND} -E rm -f "${_plugin_outdir}/librime.so.1"
+  COMMAND ${CMAKE_COMMAND} -E create_symlink librime.so.1.5.3 "${_plugin_outdir}/librime.so.1"
+  COMMAND ${CMAKE_COMMAND} -E rm -f "${_plugin_outdir}/librime.so"
+  COMMAND ${CMAKE_COMMAND} -E create_symlink librime.so.1.5.3 "${_plugin_outdir}/librime.so"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -133,3 +172,26 @@ install(TARGETS ${PROJECT_NAME}
     LIBRARY DESTINATION plugins/platforminputcontexts
     RUNTIME DESTINATION plugins/platforminputcontexts
 )
+
+# Install the vendored librime (versioned file + soname symlinks) and the
+# rime-data directory next to every plugin install destination, mirroring the
+# build-tree POST_BUILD rule and the $ORIGIN RPATH.
+if(INSTALL_PLUGINSDIR)
+  set(_plugin_install_dirs "${INSTALL_PLUGINSDIR}/platforminputcontexts")
+elseif(INSTALL_AS_QT_PLUGIN)
+  set(_plugin_install_dirs "${Qt${QT_VERSION_MAJOR}_DIR}/plugins/platforminputcontexts")
+else()
+  set(_plugin_install_dirs
+    "${CMAKE_INSTALL_LIBDIR}/platforminputcontexts"
+    "plugins/platforminputcontexts")
+endif()
+foreach(_d IN LISTS _plugin_install_dirs)
+  # The vendored librime/lib dir already holds the soname symlinks
+  # (librime.so.1 -> .1.5.3, librime.so -> .1.5.3); install(FILES)
+  # preserves them, so no special handling is needed.
+  install(FILES "${LIBRIME_DIR}/lib/librime.so.1.5.3"
+                "${LIBRIME_DIR}/lib/librime.so.1"
+                "${LIBRIME_DIR}/lib/librime.so"
+          DESTINATION "${_d}")
+  install(DIRECTORY "${LIBRIME_DATA}/" DESTINATION "${_d}/rime-data")
+endforeach()

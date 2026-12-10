@@ -9,6 +9,26 @@ else()
   add_executable(${PROJECT_NAME} WIN32 MACOSX_BUNDLE main.cpp qml.qrc icons/icons.qrc)
 endif()
 
+# --- offscreen smoke-test harness -----------------------------------------
+# Drives InputEngine.virtualKeyClick() against a focused QtQuick TextField and
+# prints the resulting text. Run with: QT_QPA_PLATFORM=offscreen
+# (Qt5 uses plain add_executable; qt_add_executable is only defined by the
+#  Qt6 modules in this toolchain, mirroring the pattern used above.)
+if(QT_VERSION_MAJOR EQUAL 6)
+  qt_add_executable(SomcoKeyboard_smoketest WIN32 MACOSX_BUNDLE smoketest.cpp qml.qrc icons/icons.qrc)
+else()
+  add_executable(SomcoKeyboard_smoketest WIN32 MACOSX_BUNDLE smoketest.cpp qml.qrc icons/icons.qrc)
+endif()
+target_compile_definitions(SomcoKeyboard_smoketest PRIVATE QT_DEPRECATED_WARNINGS)
+# The QPA plugin (libsomcokeyboard*.so) is loaded at runtime by Qt's QPA
+# loader (it scans <executable dir>/platforminputcontexts/), so it must NOT
+# be linked into this binary.
+target_link_libraries(SomcoKeyboard_smoketest PRIVATE
+  Qt::Core
+  Qt::Gui
+  Qt::Quick
+)
+
 target_compile_definitions(${PROJECT_NAME} PRIVATE QT_DEPRECATED_WARNINGS)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

@@ -124,6 +124,14 @@ Item {
         z: 100
     }
 
+    CandidatePopup {
+        id: candidatePopup
+        inputPanel: root
+        keyboardRect: keyboardRect
+
+        z: 100
+    }
+
     Rectangle {
         anchors.fill: parent
         visible: alternativesKeyPopup.visible

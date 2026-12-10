@@ -1,0 +1,465 @@
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QWindow>
+#include <QQuickItem>
+#include <QMetaObject>
+#include <QTimer>
+#include <QDebug>
+#if QT_VERSION_MAJOR >= 6
+  // qputenv()/qEnvironmentVariable() live in <qtenvironmentvariables.h> in Qt6.
+#include <qtenvironmentvariables.h>
+#endif
+
+
+namespace {
+
+// Call the Q_INVOKABLE virtualKeyClick on the InputEngine singleton:
+//   bool virtualKeyClick(Qt::Key key, const QString& text,
+//                        Qt::KeyboardModifiers modifiers)
+bool callKeyClick(QObject *engineObj, Qt::Key key, const QString &text,
+                  Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    // Qt6 has a variadic template form: invokeMethod(obj, method, args...)
+    return QMetaObject::invokeMethod(engineObj, "virtualKeyClick",
+                                     key, text, mods);
+#else
+    // Qt5 has a fixed-arity form using QGenericArgument. Qt builds the method
+    // signature from each argument's *name*, so the type name must be supplied
+    // (matching the MOC-generated signature) and the data pointer is what gets
+    // read. This mirrors the MOC's own invokeMethod code.
+    return QMetaObject::invokeMethod(engineObj, "virtualKeyClick",
+                                     Qt::AutoConnection,
+                                     QGenericReturnArgument(),
+                                     QGenericArgument("Qt::Key", &key),
+                                     QGenericArgument("QString", &text),
+                                     QGenericArgument("Qt::KeyboardModifiers", &mods));
+#endif
+}
+
+// Call the Q_INVOKABLE commitText on the InputEngine singleton:
+//   bool commitText(const QString& text)
+// This drives the IME CommitCharacter path (QInputMethodEvent) which is the
+// correct mechanism for multi-character commits (Chinese) and newlines.
+bool callCommitText(QObject *engineObj, const QString &text)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "commitText", text);
+#else
+    // Qt5 fixed-arity form using QGenericArgument (type name + data pointer).
+    return QMetaObject::invokeMethod(engineObj, "commitText",
+                                     Qt::AutoConnection,
+                                     QGenericReturnArgument(),
+                                     QGenericArgument("QString", &text));
+#endif
+}
+
+// Call the Q_INVOKABLE switchLanguage (no args, void) on the InputEngine.
+// Returns true if the call was dispatched (the method itself is void).
+bool callSwitchLanguage(QObject *engineObj)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "switchLanguage");
+#else
+    return QMetaObject::invokeMethod(engineObj, "switchLanguage",
+                                      Qt::AutoConnection,
+                                      QGenericReturnArgument());
+#endif
+}
+
+// Call the Q_INVOKABLE commitCandidate(int) on the InputEngine.
+bool callCommitCandidate(QObject *engineObj, int index)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "commitCandidate", index);
+#else
+    return QMetaObject::invokeMethod(engineObj, "commitCandidate",
+                                      Qt::AutoConnection,
+                                      QGenericReturnArgument(),
+                                      QGenericArgument("int", &index));
+#endif
+}
+
+// Call the Q_INVOKABLE commitHighlighted on the InputEngine.
+bool callCommitHighlighted(QObject *engineObj)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "commitHighlighted");
+#else
+    return QMetaObject::invokeMethod(engineObj, "commitHighlighted",
+                                      Qt::AutoConnection,
+                                      QGenericReturnArgument());
+#endif
+}
+
+// Call the Q_INVOKABLE cancelComposition on the InputEngine.
+bool callCancelComposition(QObject *engineObj)
+{
+    if (!engineObj)
+        return false;
+#if QT_VERSION_MAJOR >= 6
+    return QMetaObject::invokeMethod(engineObj, "cancelComposition");
+#else
+    return QMetaObject::invokeMethod(engineObj, "cancelComposition",
+                                      Qt::AutoConnection,
+                                      QGenericReturnArgument());
+#endif
+}
+
+// The Chinese test string "你好", built via the UTF-16 literal (portable).
+const QString zhText() { return QString::fromUtf16(u"你好"); }
+
+// Portable newline display: takes by value because Qt 6's QString::replace
+// is non-const (Qt 5's is const).
+static QString displayNewlines(QString s)
+{
+    return s.replace(QChar(0x0a), QString("\\n"));
+}
+
+// [Unit C] Pinned Chinese literals for the ZH assertion steps (portable UTF-16).
+const QString zhYouha()   { return QString::fromUtf16(u"你哈"); }
+const QString zhWoPunct() { return QString::fromUtf16(u"我。"); }
+
+// [Unit C] Helpers: first candidate text, and the snapshot preedit/composition.
+QString firstCandidateText(QObject *engineObj)
+{
+    if (!engineObj)
+        return QString();
+    const QVariantList cands =
+        engineObj->property("candidates").value<QVariantList>();
+    if (cands.isEmpty())
+        return QString();
+    const QVariant v = cands.at(0);
+    if (v.canConvert<QVariantMap>())
+        return v.value<QVariantMap>().value("text").toString();
+    return QString();
+}
+
+QString snapshotPreedit(QObject *engineObj)
+{
+    if (!engineObj)
+        return {};
+    return engineObj->property("preedit").toString();
+}
+
+bool snapshotComposing(QObject *engineObj)
+{
+    return engineObj ? engineObj->property("hasComposition").toBool() : false;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    qputenv("QT_IM_MODULE", QByteArray("somcokeyboard"));
+    if (qEnvironmentVariable("QT_QPA_PLATFORM").isEmpty())
+        qputenv("QT_QPA_PLATFORM", QByteArray("offscreen"));
+
+    QGuiApplication app(argc, argv);
+
+    const QString qmlName = qEnvironmentVariable("SMOKETE_QML");
+    const QUrl qmlUrl(QStringLiteral("qrc:/")
+                      + (qmlName.isEmpty()
+                              ? QStringLiteral("smoketest.qml")
+                              : qmlName));
+
+    QQmlApplicationEngine qmlEngine;
+    qmlEngine.addImportPath(":/");
+
+    QObject *rootObj = nullptr;
+    QObject::connect(&qmlEngine, &QQmlApplicationEngine::objectCreated, &app,
+                     [qmlUrl, &rootObj](QObject *obj, const QUrl &url) {
+        if (obj && url == qmlUrl && !rootObj)
+            rootObj = obj;
+    }, Qt::QueuedConnection);
+
+    qmlEngine.load(qmlUrl);
+
+    QTimer::singleShot(800, [&rootObj, &qmlEngine, &app]() {
+        if (!rootObj && !qmlEngine.rootObjects().isEmpty())
+            rootObj = qmlEngine.rootObjects().first();
+
+        if (!rootObj) {
+            qWarning() << "FATAL: no root window object captured";
+            QCoreApplication::exit(1);
+            return;
+        }
+
+        QVariant tfVariant = rootObj->property("tf");
+        QVariant engVariant = rootObj->property("engine");
+        QObject *tfObj = tfVariant.canConvert<QObject*>()
+                            ? tfVariant.value<QObject*>()
+                            : nullptr;
+        QObject *engineObj = engVariant.canConvert<QObject*>()
+                                ? engVariant.value<QObject*>()
+                                : nullptr;
+
+        qDebug() << "root class=" << rootObj->metaObject()->className()
+                 << " tf class=" << (tfObj ? tfObj->metaObject()->className() : "NULL")
+                 << " tf objName=" << (tfObj ? tfObj->objectName() : "")
+                 << " engine class=" << (engineObj ? engineObj->metaObject()->className() : "NULL")
+                 << " inputMethod=" << (app.inputMethod() ? "yes" : "no");
+
+        if (!tfObj || !engineObj) {
+            qWarning() << "FATAL: could not grab tf/engine objects";
+            QCoreApplication::exit(1);
+            return;
+        }
+
+        struct StepState
+        {
+            QObject *tfObj = nullptr;
+            QObject *engineObj = nullptr;
+            int step = 0;
+            const int totalSteps = 12; // 0..11 (0-5 EN, 6-11 ZH diagnostic)
+
+            // [Unit C] Pinned ZH assertions, set in their respective steps.
+            bool okCandidate0 = true;        // step 7: candidate[0] == 你好
+            bool okCommitDelta = true;       // step 8: commitHighlighted delta == 你好
+            bool okPunctDelta = true;        // step 9: punctuation delta == 我。
+            bool okBackspaceShrunk = true;   // step 10: preedit shrinks after backspace
+            bool okBackspaceCandidate = true;// step 10: candidate[0] == 你哈
+            bool okEscapeCancel = true;      // step 11: escape -> no composition
+        };
+        StepState *state = new StepState;
+        state->tfObj = tfObj;
+        state->engineObj = engineObj;
+
+        const QString displayNL = QString("\\n");
+
+        auto logState = [state, displayNL]() {
+            const QString text = state->tfObj->property("text").toString();
+            qDebug() << "  text=[" << displayNewlines(text) << "]"
+                     << " tf.focus=" << state->tfObj->property("focus").toBool();
+        };
+
+        // [ZH diag] Dump the current rime snapshot so the authoritative first
+        // candidate can be pinned (do not guess codepoints).
+        auto printSnapshot = [state]() {
+            const QString preedit = state->engineObj->property("preedit").toString();
+            const bool hasComp = state->engineObj->property("hasComposition").toBool();
+            const bool rimeReady = state->engineObj->property("rimeReady").toBool();
+            const QString langMode = state->engineObj->property("languageMode").toString();
+            const int hi = state->engineObj->property("highlightedIndex").toInt();
+            const int nc = state->engineObj->property("numCandidates").toInt();
+            const int ps = state->engineObj->property("pageSize").toInt();
+            const QString sk = state->engineObj->property("selectKeys").toString();
+            const QString sn = state->engineObj->property("schemaName").toString();
+            const QVariantList cands =
+                state->engineObj->property("candidates").value<QVariantList>();
+            qDebug() << "  [snapshot] rimeReady=" << rimeReady
+                     << " languageMode=" << langMode
+                     << " hasComposition=" << hasComp
+                     << " preedit=[" << preedit << "]"
+                     << " highlightedIndex=" << hi
+                     << " numCandidates=" << nc
+                     << " pageSize=" << ps
+                     << " selectKeys=" << sk
+                     << " schemaName=" << sn;
+            qDebug() << "  [candidates] (" << cands.size() << "):";
+            for (int i = 0; i < cands.size(); ++i) {
+                const QVariant v = cands.at(i);
+                QString txt;
+                if (v.canConvert<QVariantMap>())
+                    txt = v.value<QVariantMap>().value("text").toString();
+                qDebug() << "  [candidates]   " << i << ": text=[" << txt
+                         << "] raw=[" << v.toString() << "]";
+            }
+        };
+
+        QTimer *tickTimer = new QTimer(&app);
+        QObject::connect(tickTimer, &QTimer::timeout,
+                         [state, tickTimer, logState, displayNL, printSnapshot]() {
+            qDebug() << "=== step " << state->step << " ===";
+            switch (state->step) {
+            case 0: {
+                // setFocus is not in the QML meta-object (QFocusable is private
+                // in Qt6), so call it directly on the QQuickItem.
+                QQuickItem *qti = qobject_cast<QQuickItem*>(state->tfObj);
+                if (!qti) {
+                    qWarning() << "FATAL: tf is not a QQuickItem";
+                    delete state;
+                    QCoreApplication::exit(1);
+                    return;
+                }
+                qti->setFocus(true);
+                break;
+            }
+            case 1: {
+                // Single char via QKeyEvent (EN path)
+                callKeyClick(state->engineObj, Qt::Key_A, "a");
+                break;
+            }
+            case 2: {
+                // Multi-char EN text via REPEATED single-char QKeyEvents using the
+                // REAL letter keys (the actual path from Key.qml: btnKey + text).
+                static const struct { Qt::Key k; char t; } realKeys[] = {
+                    { Qt::Key_H, 'H' }, { Qt::Key_E, 'e' },
+                    { Qt::Key_L, 'l' }, { Qt::Key_L, 'l' },
+                    { Qt::Key_O, 'o' },
+                };
+                for (auto &p : realKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                break;
+            }
+            case 3: {
+                // Multi-char ZH text via IME commit (QInputMethodEvent commitString).
+                callCommitText(state->engineObj, zhText());
+                break;
+            }
+            case 4: {
+                // Newline via IME commit (QInputMethodEvent commitString).
+                callCommitText(state->engineObj, QString(1, QChar(0x0a)));
+                break;
+            }
+            case 5: {
+                // QKeyEvent(Enter) -- verifies that a raw QKeyEvent Enter does NOT
+                // itself insert a newline in QQuickTextInput (it only commits the
+                // platform IME). We check the text is unchanged from step 4.
+                const QString before = state->tfObj->property("text").toString();
+                callKeyClick(state->engineObj, Qt::Key_Enter, "");
+                const QString after = state->tfObj->property("text").toString();
+                qDebug() << "  enter-stable=" << (before == after);
+                break;
+            }
+            case 6: {
+                // [ZH diag] Switch to Chinese (lazy rime init on first call).
+                const bool sw = callSwitchLanguage(state->engineObj);
+                qDebug() << "  [ZH] switchLanguage dispatch=" << sw
+                         << " rimeReady="
+                         << state->engineObj->property("rimeReady").toBool()
+                         << " schemaName="
+                         << state->engineObj->property("schemaName").toString();
+                break;
+            }
+            case 7: {
+                // [ZH] Compose "nihao" (n,i,h,a,o) via pinyin keys; pin candidate[0].
+                const struct { Qt::Key k; char t; } zhKeys[] = {
+                    { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                    { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : zhKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                printSnapshot();
+                state->okCandidate0 = (firstCandidateText(state->engineObj) == zhText());
+                break;
+            }
+            case 8: {
+                // [ZH] Commit the highlighted (0th) candidate; pin its delta.
+                const QString before = state->tfObj->property("text").toString();
+                const bool ch = callCommitHighlighted(state->engineObj);
+                const QString after = state->tfObj->property("text").toString();
+                const QString delta = after.mid(before.length());
+                qDebug() << "  [ZH] commitHighlighted dispatch=" << ch
+                         << " delta=[" << displayNewlines(delta) << "]";
+                printSnapshot();
+                state->okCommitDelta = (ch && (delta == zhText()));
+                break;
+            }
+            case 9: {
+                // [ZH diag] Compose "wo" then punctuation '.' -> commit 我 + full-width 。
+                const struct { Qt::Key k; char t; } woKeys[] = {
+                    { Qt::Key_W, 'w' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : woKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                printSnapshot();
+                const QString before = state->tfObj->property("text").toString();
+                const bool pc = callKeyClick(state->engineObj, Qt::Key_Period, ".");
+                const QString after = state->tfObj->property("text").toString();
+                const QString punctDelta = after.mid(before.length());
+                qDebug() << "  [ZH] punct dispatch=" << pc
+                         << " delta=[" << displayNewlines(punctDelta) << "]";
+                printSnapshot();
+                state->okPunctDelta = (pc && (punctDelta == zhWoPunct()));
+                break;
+            }
+            case 10: {
+                // [ZH diag] Compose "nihao", press Backspace -> drops last pinyin.
+                const struct { Qt::Key k; char t; } zhKeys[] = {
+                    { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                    { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : zhKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                printSnapshot();
+                const QString preBefore = snapshotPreedit(state->engineObj);
+                const bool bs = callKeyClick(state->engineObj, Qt::Key_Backspace, "");
+                qDebug() << "  [ZH] backspace dispatch=" << bs
+                         << " preedit [" << displayNewlines(preBefore)
+                         << "]";
+                printSnapshot();
+                const QString preAfter = snapshotPreedit(state->engineObj);
+                state->okBackspaceShrunk =
+                    (bs && (preAfter != preBefore) && (preAfter == "ni ha"));
+                state->okBackspaceCandidate = (firstCandidateText(state->engineObj)
+                                               == zhYouha());
+                break;
+            }
+            case 11: {
+                // [ZH diag] Compose "nihao", press Escape -> cancel composition.
+                const struct { Qt::Key k; char t; } zhKeys[] = {
+                    { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                    { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : zhKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                const bool esc = callKeyClick(state->engineObj, Qt::Key_Escape, "");
+                qDebug() << "  [ZH] escape dispatch=" << esc;
+                printSnapshot();
+                state->okEscapeCancel = (esc && !snapshotComposing(state->engineObj));
+                // Leave in Chinese mode; switch back to English so raw Enter is stable.
+                callSwitchLanguage(state->engineObj);
+                break;
+            }
+            default:
+                break;
+            }
+            logState();
+
+            if (state->step + 1 >= state->totalSteps) {
+                const QString text = state->tfObj->property("text").toString();
+                const QString nl = displayNewlines(text);
+                qDebug() << "FINAL TEXT=[" << nl << "]";
+                const bool okA = text.contains("a");
+                const bool okHello = text.contains("Hello");
+                const bool okZh = text.contains(zhText());
+                const bool okNewline = text.contains(QChar(0x0a));
+                const bool okCand0 = state->okCandidate0;
+                const bool okCommit = state->okCommitDelta;
+                const bool okPunct = state->okPunctDelta;
+                const bool okBackspace = state->okBackspaceShrunk &&
+                                         state->okBackspaceCandidate;
+                const bool okEscape = state->okEscapeCancel;
+                const bool allOk =
+                    okA && okHello && okZh && okNewline
+                    && okCand0 && okCommit && okPunct && okBackspace && okEscape;
+                qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
+                         << " OK_zh=" << okZh << " OK_newline=" << okNewline
+                         << " OK_candidate0=" << okCand0
+                         << " OK_commit=" << okCommit
+                         << " OK_punct=" << okPunct
+                         << " OK_backspace=" << okBackspace
+                         << " OK_escape=" << okEscape
+                         << " ALL_OK=" << allOk;
+                delete state;
+                QCoreApplication::exit(allOk ? 0 : 1);
+            }
+            ++state->step;
+            tickTimer->start(400);
+        });
+        tickTimer->start(400);
+    });
+
+    return app.exec();
+}
