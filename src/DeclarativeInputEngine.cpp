@@ -188,12 +188,13 @@ bool DeclarativeInputEngine::virtualKeyClick(Qt::Key key, const QString& text, Q
                 // The rime preedit is segmented with spaces (e.g. "ni hao").
                 // A raw resimulate of that string would feed rime a space
                 // key-press, which commits the first word. Strip the spaces and
-                // drop only the last pinyin character, then resimulate.
-                // (Value-copy via `replace` so `lastSnapshot` is not mutated;
-                // `left(n-1)` so the last-char drop is unambiguous.)
-                QString pinyin = d->lastSnapshot.preedit.replace(" ", "");
-                if (pinyin.length() > 1)
-                    pinyin = pinyin.left(pinyin.length() - 1);
+                // drop exactly one pinyin character, then resimulate. Dropping
+                // the only remaining character leaves an empty buffer, which
+                // resimulate() turns into a cleared composition.
+                QString pinyin = d->lastSnapshot.preedit;
+                pinyin.remove(QLatin1Char(' '));
+                if (!pinyin.isEmpty())
+                    pinyin.chop(1);
                 RimeEngine::instance().resimulate(pinyin);
                 refreshSnapshot();
                 return true;

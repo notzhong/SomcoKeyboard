@@ -16,8 +16,9 @@
  *       - punctuation         -> full-width via DeclarativeInputEngine's map
  *       - SPACE               -> commit the selected candidate (if composing)
  *       - ENTER               -> commit (newline via commitText when idle)
- *       - BACKSPACE           -> drop last pinyin letter (resimulate) or
- *                               synthetic backspace when idle
+ *       - BACKSPACE           -> drop last pinyin letter (resimulate; clears
+ *                               the composition when it was the only letter)
+ *                               or synthetic backspace when idle
  *       - ESCAPE              -> cancel the current composition
  *       - digits/BS/CR/ESC/TAB passed to process_key are no-ops, hence
  *       selection is driven explicitly via select_candidate_on_current_page
@@ -64,7 +65,9 @@ public:
      * @brief One-time initialization. Must be called before any other use.
      *
      * Runs the mandatory librime lifecycle: setup -> initialize ->
-     * start_maintenance -> join_maintenance_thread -> create_session.
+     * start_maintenance -> join_maintenance_thread -> create_session, then
+     * enables the schema's zh_simp simplifier so candidates are Simplified
+     * Chinese (the bundled luna_pinyin schema defaults to Traditional).
      *
      * The shared data directory is resolved from (in order) the
      * SOMCO_RIME_DATA_DIR environment variable, the plugin's own directory,

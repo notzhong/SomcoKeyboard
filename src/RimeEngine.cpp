@@ -179,6 +179,14 @@ bool RimeEngine::init()
         m_api = nullptr;
         return false;
     }
+
+    // luna_pinyin's switch group defaults to zh_trad (reset: 0), but this
+    // keyboard targets Simplified Chinese. Enable the schema's t2s simplifier
+    // explicitly and clear the other script options so the output does not
+    // depend on a previous session's saved state.
+    api->set_option(m_session, "zh_trad", False);
+    api->set_option(m_session, "zh_tw", False);
+    api->set_option(m_session, "zh_simp", True);
     return true;
 }
 

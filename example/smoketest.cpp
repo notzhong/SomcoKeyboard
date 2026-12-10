@@ -144,6 +144,7 @@ static QString displayNewlines(QString s)
 // [Unit C] Pinned Chinese literals for the ZH assertion steps (portable UTF-16).
 const QString zhYouha()   { return QString::fromUtf16(u"你哈"); }
 const QString zhWoPunct() { return QString::fromUtf16(u"我。"); }
+const QString zhZhongguo() { return QString::fromUtf16(u"中国"); }
 
 // [Unit C] Helpers: first candidate text, and the snapshot preedit/composition.
 QString firstCandidateText(QObject *engineObj)
@@ -237,7 +238,7 @@ int main(int argc, char **argv)
             QObject *tfObj = nullptr;
             QObject *engineObj = nullptr;
             int step = 0;
-            const int totalSteps = 13; // 0..12 (0-5 EN, 6-12 ZH diagnostic)
+            const int totalSteps = 14; // 0..13 (0-5 EN, 6-13 ZH)
 
             // [Unit C] Pinned ZH assertions, set in their respective steps.
             bool okCandidate0 = true;        // step 7: candidate[0] == 你好
@@ -246,8 +247,10 @@ int main(int argc, char **argv)
             bool okPunctDelta = true;        // step 9: punctuation delta == 我。
             bool okBackspaceShrunk = true;   // step 10: preedit shrinks after backspace
             bool okBackspaceCandidate = true;// step 10: candidate[0] == 你哈
+            bool okBackspaceCleared = true;  // step 10: deleting the last letter clears
             bool okEscapeCancel = true;      // step 11: escape -> no composition
             bool okPaging = true;            // step 12: page down/up changes page
+            bool okSimplified = true;        // step 13: ZH defaults to Simplified
             bool okStrip = true;             // steps 7/8: strip grows/shrinks panel
             bool okEnterStable = true;       // step 5: raw Enter does not insert text
         };
@@ -465,6 +468,17 @@ int main(int argc, char **argv)
                     (bs && (preAfter != preBefore) && (preAfter == "ni ha"));
                 state->okBackspaceCandidate = (firstCandidateText(state->engineObj)
                                                == zhYouha());
+                // Delete the remaining four letters ("ni ha"). The final
+                // Backspace removes the only letter in the buffer, which must
+                // clear the composition rather than re-simulate it.
+                for (int i = 0; i < 4; ++i)
+                    callKeyClick(state->engineObj, Qt::Key_Backspace, "");
+                printSnapshot();
+                state->okBackspaceCleared =
+                    !snapshotComposing(state->engineObj)
+                    && snapshotPreedit(state->engineObj).isEmpty();
+                qDebug() << "  [ZH] backspace cleared="
+                         << state->okBackspaceCleared;
                 break;
             }
             case 11: {
@@ -512,6 +526,27 @@ int main(int argc, char **argv)
                 callSwitchLanguage(state->engineObj);
                 break;
             }
+            case 13: {
+                // [ZH] Simplified Chinese is the default: "zhongguo" must
+                // yield 中国, not the luna_pinyin schema's traditional 中國.
+                callSwitchLanguage(state->engineObj);
+                const struct { Qt::Key k; char t; } zgKeys[] = {
+                    { Qt::Key_Z, 'z' }, { Qt::Key_H, 'h' }, { Qt::Key_O, 'o' },
+                    { Qt::Key_N, 'n' }, { Qt::Key_G, 'g' }, { Qt::Key_G, 'g' },
+                    { Qt::Key_U, 'u' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : zgKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                printSnapshot();
+                const QString cand = firstCandidateText(state->engineObj);
+                state->okSimplified = (cand == zhZhongguo());
+                qDebug() << "  [ZH] simplified candidate=[" << cand
+                         << "] expected=[" << zhZhongguo()
+                         << "] ok=" << state->okSimplified;
+                callCancelComposition(state->engineObj);
+                callSwitchLanguage(state->engineObj);
+                break;
+            }
             default:
                 break;
             }
@@ -529,9 +564,11 @@ int main(int argc, char **argv)
                 const bool okCommit = state->okCommitDelta;
                 const bool okPunct = state->okPunctDelta;
                 const bool okBackspace = state->okBackspaceShrunk &&
-                                         state->okBackspaceCandidate;
+                                         state->okBackspaceCandidate &&
+                                         state->okBackspaceCleared;
                 const bool okEscape = state->okEscapeCancel;
                 const bool okPaging = state->okPaging;
+                const bool okSimplified = state->okSimplified;
                 const bool okPreedit = state->okPreedit;
                 const bool okStrip = state->okStrip;
                 const bool okEnterStable = state->okEnterStable;
@@ -543,7 +580,8 @@ int main(int argc, char **argv)
                 const bool allOk =
                     okA && okHello && okZh && okNewline && okExact
                     && okCand0 && okCommit && okPunct && okBackspace && okEscape
-                    && okPaging && okPreedit && okStrip && okEnterStable;
+                    && okPaging && okSimplified && okPreedit && okStrip
+                    && okEnterStable;
                 qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
                          << " OK_zh=" << okZh << " OK_newline=" << okNewline
                          << " OK_exact=" << okExact
@@ -555,6 +593,7 @@ int main(int argc, char **argv)
                          << " OK_escape=" << okEscape
                          << " OK_enter=" << okEnterStable
                          << " OK_paging=" << okPaging
+                         << " OK_simplified=" << okSimplified
                          << " OK_strip=" << okStrip
                          << " ALL_OK=" << allOk;
                 delete state;

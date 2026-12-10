@@ -143,10 +143,12 @@ long-press accented alternatives (e.g. `e` → `êëèé`). The globe key
 ([`LanguageKey.qml`](src/qml/LanguageKey.qml)) toggles between English and
 Chinese pinyin.
 
-In Chinese mode, letters compose through librime's `luna_pinyin` schema. While a
-composition is active, an inline candidate strip appears at the top of the
-keyboard and the keyboard grows to make room; the `‹` / `›` buttons page through
-the candidate list, and tapping a candidate commits it.
+In Chinese mode, letters compose through librime's `luna_pinyin` schema.
+Candidates are Simplified Chinese: the engine enables the schema's `zh_simp`
+simplifier after creating the session. While a composition is active, an inline
+candidate strip appears at the top of the keyboard and the keyboard grows to
+make room; the `‹` / `›` buttons page through the candidate list, and tapping a
+candidate commits it.
 
 The plugin expects `librime.so.1` and `rime-data/` next to itself, which the build
 and install rules arrange. To point it at a different rime-data directory, set

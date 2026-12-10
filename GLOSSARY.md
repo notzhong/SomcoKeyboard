@@ -18,7 +18,7 @@ Terms for the Chinese input method work on branch `chinese`.
 
 **Punctuator** — the vendored librime 1.5.3 has no usable punctuator API, so `DeclarativeInputEngine` maps ASCII punctuation to its full-width form (`,`→`，`, `.`→`。`, `;`→`；`, …) and commits it via `commitText()`.
 
-**Schema** — a rime input scheme (dictionary+behavior config). `luna_pinyin` is the default schema; `cangjie5` ships in the data dir but is not used initially.
+**Schema** — a rime input scheme (dictionary+behavior config). `luna_pinyin` is the default schema; `cangjie5` ships in the data dir but is not used initially. `luna_pinyin` defaults to Traditional characters, so `RimeEngine::init()` enables its `zh_simp` simplifier to emit Simplified Chinese.
 
 **Rime session** — the C-API per-connection state object (`create_session` → `process_key`/`get_context`/`commit_composition` → `destroy_session`). One instance + one session per process.
 

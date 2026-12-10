@@ -270,7 +270,7 @@ InputPanel {
 
 主布局是**英文 QWERTY**（`src/qml/EnLayout.qml`），长按字母键可输入带变音符的字符（如 `e` → `êëèé`）。左下角的语言键（`LanguageKey.qml`，地球图标）在 **EN↔ZH** 之间切换。
 
-中文模式下字母通过 librime 的 `luna_pinyin` 方案组合；组合期间键盘顶部出现内嵌候选栏，键盘相应增高，`‹` / `›` 翻页，点击候选即可上屏。插件默认在自身目录旁查找 `librime.so.1` 与 `rime-data/`，也可用 `SOMCO_RIME_DATA_DIR` 指向其他数据目录。
+中文模式下字母通过 librime 的 `luna_pinyin` 方案组合，候选默认为**简体中文**（创建会话后启用方案的 `zh_simp` 转换）；组合期间键盘顶部出现内嵌候选栏，键盘相应增高，`‹` / `›` 翻页，点击候选即可上屏。插件默认在自身目录旁查找 `librime.so.1` 与 `rime-data/`，也可用 `SOMCO_RIME_DATA_DIR` 指向其他数据目录。
 
 ---
 
