@@ -16,7 +16,8 @@
 SomcoKeyboard 是一个轻量、可商用的 QML 虚拟键盘，以 **Qt QPA 平台输入上下文插件**（platforminputcontexts plugin）的形式工作：应用只需设置 `QT_IM_MODULE=somcokeyboard`，任何获得焦点的输入框都会自动弹出该键盘，无需逐个输入框绑定。适用于医疗设备、工业 HMI 等嵌入式 Linux 场景。
 
 - 🎨 内置亮 / 暗两套主题，支持完全自定义
-- 🇬🇧 专门的英文 QWERTY 布局（本分支不包含其它语言）
+- 🇬🇧 英文 QWERTY 布局与 🀄 中文拼音输入（librime 1.5.3，EN↔ZH 切换）
+- 🀄 组合时键盘顶部显示内嵌候选栏，支持 `‹` / `›` 翻页
 - ⚡ 面向嵌入式优化，资源占用小
 - 🔗 Qt 5.15 与 Qt 6（同一套源码，CMake 自动探测）
 
@@ -34,7 +35,8 @@ SomcoKeyboard/
 └── src/
     ├── VirtualKeyboardInputContextPlugin.*   # QPA 插件入口（system=="somcokeyboard" 时启用）
     ├── VirtualKeyboardInputContext.*         # 输入上下文：把按键事件送进焦点控件
-    ├── DeclarativeInputEngine.*              # InputEngine 单例：大小写/符号状态等输入逻辑
+    ├── DeclarativeInputEngine.*              # InputEngine 单例：大小写/符号状态、拼音转发、全角标点
+    ├── RimeEngine.*                          # librime C API 薄封装（会话、候选、翻页）
     ├── KeyboardTheme.h / .cpp                # 主题数据对象：颜色/字体/图标属性定义（权威清单）
     ├── ThemeManager.h / .cpp                 # ThemeManager 单例：管理可用主题与当前主题
     ├── EnterKeyAction*                       # Enter 键行为附加属性
@@ -45,10 +47,12 @@ SomcoKeyboard/
         ├── InputPanel.qml         # 键盘根面板：默认主题、高度/边距/间距、布局加载逻辑
         ├── Key.qml                # ★ 所有按键的基类：样式、按压效果、长按、按下预览
         ├── ShiftKey.qml  EnterKey.qml  SpaceKey.qml  BackspaceKey.qml
-        ├── SymbolKey.qml  HideKey.qml  LanguageKey.qml      # 功能键（均继承 Key；语言键为占位，无切换功能）
+        ├── SymbolKey.qml  HideKey.qml  LanguageKey.qml      # 功能键（均继承 Key；语言键切换 EN↔ZH）
+        ├── CandidateStrip.qml     # 键盘顶部内嵌候选栏（组合时出现）
+        ├── CandidatePagerButton.qml # 候选栏的 ‹ / › 翻页按钮
         ├── KeyPopup.qml           # 按键按下时的气泡预览
         ├── AlternativeKeysPopup.qml   # 长按弹出的备选字符弹窗
-        ├── EnLayout.qml           # 英文 QWERTY 字母布局（本分支唯一布局）
+        ├── EnLayout.qml           # 英文 QWERTY 字母布局（拼音组合时在上方显示候选栏）
         └── SymbolLayout.qml  DigitsLayout.qml             # 符号键盘 / 数字键盘
 ```
 
@@ -63,7 +67,8 @@ SomcoKeyboard/
 | 颜色、字体、图标（换肤） | `src/qml/InputPanel.qml` 里的 `lightTheme` / `darkTheme`；或在应用侧传入自定义 `themes` |
 | 按键排布、增删按键 | `src/qml/EnLayout.qml` |
 | 所有按键的通用样式与交互（圆角、按压变暗、长按、预览） | `src/qml/Key.qml` |
-| 某个功能键（Shift / 回车 / 空格 / 退格 / 符号 / 收起 / 语言占位键） | `src/qml/` 下同名文件：`ShiftKey.qml`、`EnterKey.qml`、`SpaceKey.qml`、`BackspaceKey.qml`、`SymbolKey.qml`、`HideKey.qml`、`LanguageKey.qml`（占位，无切换功能） |
+| 某个功能键（Shift / 回车 / 空格 / 退格 / 符号 / 收起 / 语言切换键） | `src/qml/` 下同名文件：`ShiftKey.qml`、`EnterKey.qml`、`SpaceKey.qml`、`BackspaceKey.qml`、`SymbolKey.qml`、`HideKey.qml`、`LanguageKey.qml`（切换 EN↔ZH） |
+| 拼音候选栏 / 翻页按钮 | `src/qml/CandidateStrip.qml` / `src/qml/CandidatePagerButton.qml` |
 | 键盘整体：高度、边距、间距、底色 | `src/qml/InputPanel.qml` |
 | 按下时的气泡预览 | `src/qml/KeyPopup.qml` |
 | 长按备选字符弹窗 | `src/qml/AlternativeKeysPopup.qml` |
@@ -161,6 +166,20 @@ QML 是数据驱动的，改布局不需要动任何 C++ 代码。
 
 ### 构建
 
+中文输入依赖 vendored librime 1.5.3（`librime/`，约 80 MB，未纳入 git）。
+首次构建前在仓库根目录执行一次：
+
+```bash
+# Debian/Ubuntu 构建依赖
+sudo apt-get install -y libboost-all-dev libglog-dev libleveldb-dev \
+    libmarisa-dev libopencc-dev libyaml-cpp-dev
+
+./scripts/fetch_rime.sh
+```
+
+CMake 在 `librime/` 缺失时会直接报错并提示运行该脚本。作为子模块集成时，
+请在子模块目录内运行脚本。
+
 CMake（Qt 6 / Qt 5.15 通用，自动探测版本）：
 
 ```bash
@@ -184,11 +203,12 @@ qmake 方式：
 
 ```bash
 qmake somcokeyboard.pro && make
+make install    # 插件 + librime.so.1 + rime-data 安装到 Qt 插件目录
 ```
 
 ### 集成到你的项目
 
-1. 以 Git 子模块引入，并在 CMake 中 `add_subdirectory(3rdParty/SomcoKeyboard)`；
+1. 以 Git 子模块引入，在子模块目录内运行一次 `./scripts/fetch_rime.sh`，并在 CMake 中 `add_subdirectory(3rdParty/SomcoKeyboard)`；
 2. 在构造 `QGuiApplication` **之前**设置：
    ```cpp
    qputenv("QT_IM_MODULE", QByteArray("somcokeyboard"));
@@ -248,7 +268,9 @@ InputPanel {
 
 ## ⌨️ 键盘布局
 
-本分支只保留**英文 QWERTY 布局**（`src/qml/EnLayout.qml`）：没有多语言注册表、没有切换逻辑；左下角保留一个**占位的语言键**（`LanguageKey.qml`，地球图标，点击无动作），可自行接入自定义逻辑。长按字母键仍可输入带变音符的字符（如 `e` → `êëèé`）。
+主布局是**英文 QWERTY**（`src/qml/EnLayout.qml`），长按字母键可输入带变音符的字符（如 `e` → `êëèé`）。左下角的语言键（`LanguageKey.qml`，地球图标）在 **EN↔ZH** 之间切换。
+
+中文模式下字母通过 librime 的 `luna_pinyin` 方案组合；组合期间键盘顶部出现内嵌候选栏，键盘相应增高，`‹` / `›` 翻页，点击候选即可上屏。插件默认在自身目录旁查找 `librime.so.1` 与 `rime-data/`，也可用 `SOMCO_RIME_DATA_DIR` 指向其他数据目录。
 
 ---
 

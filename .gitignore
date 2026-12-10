@@ -117,3 +117,6 @@ librime/
 # temporary dirs created by scripts/fetch_rime.sh
 .rime-src/
 .rime-install/
+
+# librime per-user state written when rime is initialized from the repo root
+installation.yaml

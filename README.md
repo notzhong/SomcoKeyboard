@@ -26,6 +26,7 @@ SomcoKeyboard is a lightweight, production-ready on-screen virtual keyboard desi
 | 🎨 **Built-in Themes** | Ready-to-use light and dark themes — no setup required |
 | 🖌️ **Customizable Appearance** | Easily define and switch custom themes for your brand |
 | 🇬🇧 **English Layout** | Dedicated English QWERTY layout with long-press accented characters |
+| 🀄 **Chinese Pinyin Input** | Built-in librime 1.5.3, EN↔ZH toggle, marked preedit and an inline candidate strip with paging |
 | ⚡ **Embedded-Friendly** | Optimized for performance and minimal resource usage |
 | 🔗 **Qt Integration** | Simple, seamless integration into Qt Quick projects |
 | 📜 **Open Source** | MIT licensed — free to use, modify, and extend |
@@ -35,6 +36,21 @@ SomcoKeyboard is a lightweight, production-ready on-screen virtual keyboard desi
 ## 🚀 Quick Start
 
 ### Installation
+
+Chinese input depends on the vendored librime 1.5.3 tree (`librime/`), which is
+**not** committed because of its size (~80 MB). Build it once per clone from the
+repository root before configuring CMake or qmake:
+
+```bash
+# Debian/Ubuntu build dependencies
+sudo apt-get install -y libboost-all-dev libglog-dev libleveldb-dev \
+    libmarisa-dev libopencc-dev libyaml-cpp-dev
+
+./scripts/fetch_rime.sh
+```
+
+CMake fails fast with the same instruction when `librime/` is missing. When the
+keyboard is used as a submodule, run the script inside the submodule directory.
 
 1. **Add as a Git submodule:**
    ```bash
@@ -122,7 +138,19 @@ InputPanel {
 
 ## ⌨️ Keyboard Layout
 
-This branch ships a **dedicated English (QWERTY) layout** only — [`EnLayout.qml`](src/qml/EnLayout.qml). There is no multi-language registry and no switching logic; the globe key at the bottom left is a **decorative placeholder** ([`LanguageKey.qml`](src/qml/LanguageKey.qml)) you can wire up to your own behavior. Long-pressing a letter key still offers accented alternatives (e.g., `e` → `êëèé`).
+The main layout is English QWERTY ([`EnLayout.qml`](src/qml/EnLayout.qml)), with
+long-press accented alternatives (e.g. `e` → `êëèé`). The globe key
+([`LanguageKey.qml`](src/qml/LanguageKey.qml)) toggles between English and
+Chinese pinyin.
+
+In Chinese mode, letters compose through librime's `luna_pinyin` schema. While a
+composition is active, an inline candidate strip appears at the top of the
+keyboard and the keyboard grows to make room; the `‹` / `›` buttons page through
+the candidate list, and tapping a candidate commits it.
+
+The plugin expects `librime.so.1` and `rime-data/` next to itself, which the build
+and install rules arrange. To point it at a different rime-data directory, set
+`SOMCO_RIME_DATA_DIR`.
 
 ---
 
