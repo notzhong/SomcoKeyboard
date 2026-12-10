@@ -94,12 +94,23 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 # rime-data directory. Both are placed next to the plugin (see the POST_BUILD
 # / install rules below) and resolved at runtime via an $ORIGIN RPATH.
 # ---------------------------------------------------------------------------
-set(LIBRIME_DIR "${CMAKE_SOURCE_DIR}/librime")
+# PROJECT_SOURCE_DIR stays the SomcoKeyboard repo root when a consumer adds
+# this project with add_subdirectory(); CMAKE_SOURCE_DIR would point at the
+# consumer's root instead.
+set(LIBRIME_DIR "${PROJECT_SOURCE_DIR}/librime")
 set(LIBRIME_LIB "${LIBRIME_DIR}/lib/librime.so.1.5.3")
 set(LIBRIME_DATA "${LIBRIME_DIR}/share/rime-data")
 
+if(NOT EXISTS "${LIBRIME_LIB}" OR NOT EXISTS "${LIBRIME_DATA}/default.yaml")
+  message(FATAL_ERROR
+    "Vendored librime 1.5.3 (library + rime-data) not found under "
+    "${LIBRIME_DIR}.\n"
+    "Run ${PROJECT_SOURCE_DIR}/scripts/fetch_rime.sh once per clone, "
+    "then re-run CMake.")
+endif()
+
 target_include_directories(${PROJECT_NAME} PRIVATE "${LIBRIME_DIR}/include")
-target_link_libraries(${PROJECT_NAME} PRIVATE "${LIBRIME_LIB}")
+target_link_libraries(${PROJECT_NAME} PRIVATE "${LIBRIME_LIB}" ${CMAKE_DL_LIBS})
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
   OUTPUT_NAME somcokeyboard

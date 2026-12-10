@@ -1,2 +1,2 @@
-module QtQuick.CuteKeyboard
+module QtQuick.SomcoKeyboard
 InputPanel 1.0 InputPanel.qml

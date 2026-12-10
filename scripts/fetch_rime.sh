@@ -8,7 +8,7 @@
 #
 #     ./scripts/fetch_rime.sh
 #
-# It clones rime-input-method/rime @ 1.5.3, builds the shared library with cmake,
+# It clones rime/librime @ 1.5.3, builds the shared library with cmake,
 # and lays the result out as:
 #
 #     librime/lib/librime.so.1.5.3 (+ .so.1 / .so symlinks)
@@ -33,7 +33,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd)"
 
-REPO="https://github.com/rime-input-method/rime.git"
+REPO="https://github.com/rime/librime.git"
 TAG="1.5.3"
 SRC_DIR="${PROJECT_DIR}/.rime-src"          # cloned source
 BUILD_DIR="${SRC_DIR}/build"
@@ -102,7 +102,7 @@ fi
 # preset schemas and the generated build/*.bin + opencc/ + essay.txt + symbols.yaml.
 # Then flatten data/preset/*.yaml to the data root, matching how rime expects
 # to find <schema>.schema.yaml / <schema>.dict.yaml at runtime.
-cp -a "$SRC_DIR"/data "$OUT_DIR/share/rime-data"
+cp -a "$SRC_DIR"/data/. "$OUT_DIR/share/rime-data/"
 if [[ -d "$OUT_DIR/share/rime-data/preset" ]]; then
   cp "$OUT_DIR/share/rime-data/preset"/*.yaml "$OUT_DIR/share/rime-data"/
   rm -rf "$OUT_DIR/share/rime-data/preset"
@@ -126,7 +126,8 @@ if [[ -f "$OUT_DIR/lib/librime.so.1.5.3" \
   du -sh "$OUT_DIR"
 else
   echo
-  echo "WARNING: some expected artifacts are missing from $OUT_DIR. Listing what exists:"
-  find "$OUT_DIR" -maxdepth 3 \( -name "librime.so*" -o -name "rime_api.h" -o -name "*.bin" \) | sort
-  echo "Check that all rime build dependencies were installed, then re-run."
+  echo "ERROR: some expected artifacts are missing from $OUT_DIR. Listing what exists:" >&2
+  find "$OUT_DIR" -maxdepth 3 \( -name "librime.so*" -o -name "rime_api.h" -o -name "*.bin" \) | sort >&2
+  echo "Check that all rime build dependencies were installed, then re-run." >&2
+  exit 1
 fi

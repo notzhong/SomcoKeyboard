@@ -6,8 +6,39 @@ on:
   push: { branches: [main] }
 
 jobs:
+  rime:
+    # librime 1.5.3 predates the GCC in ubuntu-24.04; build it on the same
+    # toolchain the fetch script was verified with, then share the artifact.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install librime build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libboost-all-dev libglog-dev libleveldb-dev libmarisa-dev \
+            libopencc-dev libyaml-cpp-dev
+
+      - name: Fetch and build vendored librime
+        run: ./scripts/fetch_rime.sh
+
+      - name: Archive vendored librime
+        run: tar -czf librime-1.5.3.tar.gz librime
+
+      - name: Upload vendored librime
+        uses: actions/upload-artifact@v4
+        with:
+          name: librime-1.5.3
+          path: librime-1.5.3.tar.gz
+          retention-days: 3
+
   build:
-    runs-on: ubuntu-latest
+    needs: rime
+    # Keep the consumers on the same distro as the librime artifact: librime
+    # 1.5.3 links the distro's versioned Boost sonames (1.74 on jammy).
+    runs-on: ubuntu-22.04
     strategy:
       matrix:
         include:
@@ -27,6 +58,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install librime runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-all-dev libsnappy1v5
+
+      - name: Download vendored librime
+        uses: actions/download-artifact@v4
+        with:
+          name: librime-1.5.3
+
+      - name: Extract vendored librime
+        run: tar -xzf librime-1.5.3.tar.gz
 
       - name: Installing Qt
         uses: jurplel/install-qt-action@v4
@@ -48,3 +92,14 @@ jobs:
       - name: Build with CMake
         if: matrix.build-system == 'cmake'
         run: cmake --build build --target all
+
+      - name: Test installed CMake plugin layout
+        if: matrix.build-system == 'cmake'
+        run: ./scripts/test-installed.sh build
+
+      - name: Verify QMake install layout
+        if: matrix.build-system == 'qmake'
+        run: |
+          make install INSTALL_ROOT="$PWD/stage"
+          test -n "$(find stage -path '*platforminputcontexts/librime.so.1.5.3' -print -quit)"
+          test -n "$(find stage -path '*platforminputcontexts/rime-data/default.yaml' -print -quit)"
