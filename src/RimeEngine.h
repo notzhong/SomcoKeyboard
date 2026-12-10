@@ -4,18 +4,18 @@
  * \brief Thin wrapper around the librime (v1.5.3) C API used for the Chinese
  *      (pinyin) input mode.
  *
- * Owned by \c VirtualKeyboardInputContextPrivate. One process-wide instance
- * plus a single rime session that lives for the process lifetime. It is
- * lazily created on the first switch to Chinese.
+ * Process-wide singleton used by \c DeclarativeInputEngine. One instance plus
+ * a single rime session that lives for the process lifetime. It is lazily
+ * initialized on the first switch to Chinese.
  *
  * \note Key semantics (verified against the vendored 1.5.3):
  *       - a-z (lowercase)   -> compose pinyin
  *       - A-Z (uppercase)   -> ASCII pass-through (rime no-op)
  *       - 0-9               -> select candidate while composing, otherwise
  *                               insert as a plain digit
- *       - punctuation         -> full-width via rime's punctuator
+ *       - punctuation         -> full-width via DeclarativeInputEngine's map
  *       - SPACE               -> commit the selected candidate (if composing)
- *       - ENTER               -> commit (newline only when not composing)
+ *       - ENTER               -> commit (newline via commitText when idle)
  *       - BACKSPACE           -> drop last pinyin letter (resimulate) or
  *                               synthetic backspace when idle
  *       - ESCAPE              -> cancel the current composition
@@ -66,11 +66,15 @@ public:
      * Runs the mandatory librime lifecycle: setup -> initialize ->
      * start_maintenance -> join_maintenance_thread -> create_session.
      *
-     * @param sharedDataDir rime shared data (dicts / schemas).
-     * @param userDataDir   rime per-user data (user.yaml etc.).
-     * @return true if a session was successfully created.
+     * The shared data directory is resolved from (in order) the
+     * SOMCO_RIME_DATA_DIR environment variable, the plugin's own directory,
+     * the application directory and the Qt plugin directory. The per-user
+     * data directory comes from QStandardPaths.
+     *
+     * @return true if a session was successfully created. A failed init can
+     *         be retried once the data directory becomes available.
      */
-    bool init(const QString& sharedDataDir, const QString& userDataDir);
+    bool init();
 
     /** Returns true after a successful init(). */
     bool isInitialized() const;
@@ -91,10 +95,10 @@ public:
     /**
      * @brief Selects the candidate at the given 0-based displayed index on
      *        the current page and commits it.
-     * @param pageIndexPath 0-based displayed index within the current page.
+     * @param pageIndex 0-based displayed index within the current page.
      * @return the committed text, or an empty string on error.
      */
-    QString select(int pageIndexPath);
+    QString select(int pageIndex);
 
     /**
      * @brief Flips the candidate menu by \a delta pages.
@@ -108,11 +112,10 @@ public:
 
     /**
      * @brief Clears the composition and re-simulates \a pinyin.
-     * @return the (empty) committed text placeholder; callers ignore it.
      *
      * Used for Backspace: drop the last letter of the pinyin buffer.
      */
-    QString resimulate(const QString& pinyin);
+    void resimulate(const QString& pinyin);
 
     /** Returns a copy of the current context (composition + candidate menu). */
     Snapshot snapshot() const;

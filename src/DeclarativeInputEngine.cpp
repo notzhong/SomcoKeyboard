@@ -2,10 +2,8 @@
 #include "RimeEngine.h"
 
 #include <QDebug>
-#include <QDir>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
-#include <QStandardPaths>
 #include <QTextCharFormat>
 #include <QTimer>
 #include <qquickitem.h>
@@ -407,26 +405,10 @@ void DeclarativeInputEngine::switchLanguage()
         return;
     }
 
-    // The smoketest binary sits in <build>/bin and the plugin (plus its
-    // librime.so.1 + rime-data, copied there by the POST_BUILD rule) sits in
-    // <build>/bin/platforminputcontexts/. applicationDirPath() is therefore the
-    // right base to look for the data.
-    const QString exeDir = QCoreApplication::applicationDirPath();
-    QString sharedDir = exeDir + "/platforminputcontexts/rime-data";
-    if (!QDir(sharedDir).exists())
-        sharedDir = exeDir + "/rime-data";
-
-    // Per-user data (user.yaml etc.). Fall back to a temp dir when the normal
-    // app-data location is unavailable (e.g. a bare offscreen smoketest).
-    QString userDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (userDir.isEmpty())
-        userDir = QDir::tempPath();
-    userDir.append("/SomcoKeyboard/rime-data");
-    // mkdir() is a no-op-on-failure (e.g. already exists); just best-effort
-    // ensure the per-user rime dir exists so rime's user.yaml can be written.
-    QDir(userDir).mkdir(userDir);
-
-    const bool ok = RimeEngine::instance().init(sharedDir, userDir);
+    // RimeEngine resolves rime-data from SOMCO_RIME_DATA_DIR, the plugin's own
+    // directory, the application directory and the Qt plugin directory. This
+    // keeps working both in the build tree and when the plugin is installed.
+    const bool ok = RimeEngine::instance().init();
     if (ok)
     {
         d->rimeReady = true;
@@ -437,8 +419,7 @@ void DeclarativeInputEngine::switchLanguage()
     }
     else
     {
-        qWarning() << "Failed to initialize the rime engine; staying in English mode."
-                   << "Looked at:" << sharedDir;
+        qWarning() << "Failed to initialize the rime engine; staying in English mode.";
     }
 }
 

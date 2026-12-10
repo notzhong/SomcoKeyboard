@@ -1,5 +1,115 @@
 #include "RimeEngine.h"
 
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QLibraryInfo>
+#include <QStandardPaths>
+#include <QStringList>
+#include <QtGlobal>
+
+#if defined(Q_OS_UNIX)
+#include <dlfcn.h>
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#endif
+
+namespace {
+
+// Anchor whose address resolves to the plugin shared object via dladdr() /
+// GetModuleHandleEx(). A data symbol avoids casting a function pointer.
+const int rimeModuleAnchor = 0;
+
+QString moduleDirectory()
+{
+#if defined(Q_OS_UNIX)
+    Dl_info info;
+    if (dladdr(&rimeModuleAnchor, &info) != 0 && info.dli_fname != nullptr)
+        return QFileInfo(QString::fromLocal8Bit(info.dli_fname)).absolutePath();
+#elif defined(Q_OS_WIN)
+    HMODULE module = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                               | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&rimeModuleAnchor),
+                           &module))
+    {
+        wchar_t path[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+        if (length > 0 && length < MAX_PATH)
+            return QFileInfo(QString::fromWCharArray(path, int(length)))
+                .absolutePath();
+    }
+#endif
+    return {};
+}
+
+QString qtPluginsDirectory()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return QLibraryInfo::path(QLibraryInfo::PluginsPath);
+#else
+    return QLibraryInfo::location(QLibraryInfo::PluginsPath);
+#endif
+}
+
+QStringList rimeDataDirCandidates()
+{
+    QStringList dirs;
+    const QString envDir = qEnvironmentVariable("SOMCO_RIME_DATA_DIR");
+    if (!envDir.isEmpty())
+        dirs << envDir;
+
+    const QString pluginDir = moduleDirectory();
+    if (!pluginDir.isEmpty())
+        dirs << pluginDir + "/rime-data";
+
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appDir.isEmpty())
+    {
+        dirs << appDir + "/platforminputcontexts/rime-data";
+        dirs << appDir + "/rime-data";
+    }
+
+    const QString qtPluginsDir = qtPluginsDirectory();
+    if (!qtPluginsDir.isEmpty())
+        dirs << qtPluginsDir + "/platforminputcontexts/rime-data";
+
+    dirs.removeDuplicates();
+    return dirs;
+}
+
+bool hasRimeData(const QString& dir)
+{
+    return QFileInfo(dir + "/default.yaml").isFile();
+}
+
+QString resolveSharedDataDir()
+{
+    const QStringList candidates = rimeDataDirCandidates();
+    for (const QString& dir : candidates)
+    {
+        if (hasRimeData(dir))
+            return dir;
+    }
+
+    qWarning() << "RimeEngine: rime-data not found; tried:" << candidates
+               << "- set SOMCO_RIME_DATA_DIR to override.";
+    return {};
+}
+
+QString resolveUserDataDir()
+{
+    QString userDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (userDir.isEmpty())
+        userDir = QDir::tempPath();
+    userDir.append("/SomcoKeyboard/rime-data");
+    QDir().mkpath(userDir);
+    return userDir;
+}
+
+} // namespace
+
 // The default ctor is `= default` in the header; members are value-initialized
 // there and the rime session is created lazily in init(), so there is nothing
 // to set up. The destructor is the only member function defined out-of-line.
@@ -18,10 +128,21 @@ RimeEngine &RimeEngine::instance()
     return engine;
 }
 
-bool RimeEngine::init(const QString &sharedDataDir, const QString &userDataDir)
+bool RimeEngine::init()
 {
-    if (m_api != nullptr)
+    if (m_api != nullptr && m_session != 0)
         return true;  // already initialised
+
+    // A previous attempt may have initialised librime but failed to create a
+    // session (e.g. the data directory was missing). Finalize it so a retry
+    // starts from a clean state instead of reporting success without a session.
+    if (m_api != nullptr)
+        shutdown();
+
+    const QString sharedDataDir = resolveSharedDataDir();
+    if (sharedDataDir.isEmpty())
+        return false;
+    const QString userDataDir = resolveUserDataDir();
 
     m_traits = std::make_unique<rime_traits_t>();
     m_appName = std::make_unique<std::string>("rime.somcokeyboard");
@@ -44,12 +165,21 @@ bool RimeEngine::init(const QString &sharedDataDir, const QString &userDataDir)
 
     api->setup(&traits);
     api->initialize(&traits);
+    m_api = api;
+
     if (api->start_maintenance(False))
         api->join_maintenance_thread();
 
     m_session = api->create_session();
-    m_api = api;
-    return m_session != 0;
+    if (m_session == 0)
+    {
+        qWarning() << "RimeEngine: create_session() failed for rime-data at"
+                   << sharedDataDir;
+        api->finalize();
+        m_api = nullptr;
+        return false;
+    }
+    return true;
 }
 
 bool RimeEngine::isInitialized() const
@@ -108,14 +238,13 @@ bool RimeEngine::page(int delta)
     return m_api->process_key(m_session, keycode, 0) != 0;
 }
 
-QString RimeEngine::resimulate(const QString &newPinyin)
+void RimeEngine::resimulate(const QString &newPinyin)
 {
     if (!m_api || m_session == 0)
-        return {};
+        return;
     m_api->clear_composition(m_session);
     if (!newPinyin.isEmpty())
         m_api->simulate_key_sequence(m_session, newPinyin.toUtf8().constData());
-    return {};
 }
 
 QString RimeEngine::preedit() const
