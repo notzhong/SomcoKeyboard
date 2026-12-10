@@ -57,13 +57,19 @@ static bool isFullWidthPunct(char c)
     return !fullWidthForm(c).isEmpty();
 }
 
-// Publish the rime preedit to the focused text item as an IME marked string.
-// The candidate strip shows candidates, not the typed pinyin, so without
-// this the composition would be invisible. An empty string clears the
-// marked text after commit/cancel.
-static void sendPreeditToFocus(const QString& text)
+// Publish the rime preedit to a text item as an IME marked string. The
+// candidate strip shows candidates, not the typed pinyin, so without this the
+// composition would be invisible. An empty string clears the marked text after
+// commit/cancel.
+//
+// `item` is the explicit target; when null it falls back to
+// QGuiApplication::focusObject() (the normal case, where the composing
+// field is the focused object). Passing the composing field directly matters
+// when focus has moved to a non-input item (e.g. the theme Button), which
+// would ignore the event otherwise and leave the field stuck composing.
+static void sendPreeditToItem(const QString& text, QObject* item = nullptr)
 {
-    QObject* target = QGuiApplication::focusObject();
+    QObject* target = item ? item : QGuiApplication::focusObject();
     if (!target)
         return;
 
@@ -328,7 +334,7 @@ void DeclarativeInputEngine::refreshSnapshot()
         emit hasCompositionChanged();
     if (snap.preedit != old.preedit)
     {
-        sendPreeditToFocus(snap.preedit);
+        sendPreeditToItem(snap.preedit);
         emit preeditChanged();
     }
     if (snap.candidates != old.candidates)
@@ -489,6 +495,22 @@ void DeclarativeInputEngine::cancelComposition()
         RimeEngine::instance().cancel();
         refreshSnapshot();
     }
+}
+
+// Deliver the "composition cleared" IME event (empty preedit) to the given
+// item, resetting its preedit overlay and composing state.
+//
+// cancelComposition() clears the engine's rime state and has refreshSnapshot()
+// send the empty preedit via QGuiApplication::focusObject(). When focus has
+// already moved to a non-input item (the theme Button), that object ignores IME
+// events and the field that actually holds the preedit is never reset, leaving
+// it stuck with a phantom "composing" underline. This re-sends the empty
+// preedit to the composing field itself.
+void DeclarativeInputEngine::clearPreeditOnItem(QObject* item)
+{
+    if (!item)
+        return;
+    sendPreeditToItem(QString(), item);
 }
 
 

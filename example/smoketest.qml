@@ -23,6 +23,8 @@ ApplicationWindow {
     property var tf: textField
     property var engine: InputEngine
     property var panel: inputPanel
+    property var tm: ThemeManager
+    property var probe: probeTarget
 
     TextField {
         id: textField
@@ -36,6 +38,21 @@ ApplicationWindow {
         }
         height: 60
         font.pixelSize: 18
+    }
+
+    // Non-input, focusable target: the same checkable toggle as the demo's
+    // theme Button. Moving keyboard focus to it (as a click would) is what
+    // triggers setFocusObject -> requestHide -> composition orphan.
+    Button {
+        id: probeTarget
+        objectName: "smokeProbeTarget"
+        text: "theme"
+        width: 70
+        height: 40
+        checkable: true
+        anchors.top: textField.bottom
+        anchors.topMargin: 24
+        anchors.left: textField.left
     }
 
     InputPanel {

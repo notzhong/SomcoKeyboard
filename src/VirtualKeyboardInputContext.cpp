@@ -133,6 +133,13 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
         return;
     }
 
+    // The item that had focus before this change. If a pinyin composition is
+    // active it is the field whose preedit overlay + composing state we must
+    // reset. Capture it before we (possibly) replace d->FocusItem below, since
+    // we must deliver the "composition cancelled" IME event to it explicitly
+    // (the new focus object is a non-input item that ignores IME events).
+    QObject* composingItem = d->FocusItem;
+
     d->FocusItem = dynamic_cast<QQuickItem*>(object);
     if (!d->FocusItem)
     {
@@ -142,8 +149,27 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
     bool AcceptsInput = d->FocusItem->inputMethodQuery(Qt::ImEnabled).toBool();
     if (!AcceptsInput)
     {
-        // Focus moved to a non-input item inside QML: close the keyboard on
-        // purpose (explicit internal request, not an automatic Qt hide)
+        // Focus moved to a non-input item inside QML (e.g. the demo app's
+        // theme-toggle Button). Close the keyboard on purpose (explicit
+        // internal request, not an automatic Qt hide).
+        //
+        // If a pinyin composition is active, cancel it first. The composition
+        // is tied to QGuiApplication::focusObject(), which is now the
+        // non-input item that ignores IME events: without this, the preedit
+        // and candidate strip are orphaned and the original field is left
+        // frozen in a "composing" state (panel closed, inputMethodComposing
+        // stuck true) until the user re-clicks the field.
+        if (d->InputEngine->hasComposition() && composingItem)
+        {
+            d->InputEngine->cancelComposition();
+            // cancelComposition() had refreshSnapshot() route the empty-preedit
+            // clear to QGuiApplication::focusObject() -- the non-input item that
+            // just took focus and ignores IME events. Re-send the same clear to
+            // the field that actually holds the preedit so its overlay and
+            // composing state (inputMethodComposing) are reset too, not just
+            // the engine.
+            d->InputEngine->clearPreeditOnItem(composingItem);
+        }
         requestHide();
         return;
     }

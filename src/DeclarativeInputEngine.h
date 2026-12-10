@@ -234,6 +234,17 @@ public:
     Q_INVOKABLE void cancelComposition();
 
     /**
+     * Delivers the "composition cleared" IME event (empty preedit) to the
+     * given item, resetting its pinyin preedit overlay and composing state.
+     *
+     * Used when focus moves to a non-input item during a composition: the
+     * field that holds the preedit is no longer QGuiApplication::focusObject,
+     * so cancelComposition() alone (which routes events via the focus object)
+     * would not reset the field.
+     */
+    void clearPreeditOnItem(QObject* item);
+
+    /**
      * Informs the engine about the current keyboard rectangle. This should be
      * called whenever the keyboard's geometry changes (e.g., during resizing
      * or repositioning).

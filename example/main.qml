@@ -189,6 +189,19 @@ ApplicationWindow {
             }
         }
 
+        // Keep the panel height animation in lockstep with the y slide.
+        // Without this, candidateBarVisible makes height jump 340 -> 392
+        // instantly while y is still at the old position, so the panel's
+        // bottom edge (y + height) overshoots the window bottom by 52px for
+        // one frame (visible as a jump/misalign). Animating both over the
+        // same 300ms keeps the bottom edge pinned to the window bottom.
+        Behavior on height {
+            NumberAnimation {
+                duration: 300
+                easing.type: Easing.InOutQuad
+            }
+        }
+
         themeName: "defaultDark"
     }
 }

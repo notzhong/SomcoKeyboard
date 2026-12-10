@@ -213,12 +213,20 @@ int main(int argc, char **argv)
 
         QVariant tfVariant = rootObj->property("tf");
         QVariant engVariant = rootObj->property("engine");
+        QVariant tmVariant = rootObj->property("tm");
+        QVariant probeVariant = rootObj->property("probe");
         QObject *tfObj = tfVariant.canConvert<QObject*>()
                             ? tfVariant.value<QObject*>()
                             : nullptr;
         QObject *engineObj = engVariant.canConvert<QObject*>()
                                 ? engVariant.value<QObject*>()
                                 : nullptr;
+        QObject *tmObj = tmVariant.canConvert<QObject*>()
+                           ? tmVariant.value<QObject*>()
+                           : nullptr;
+        QObject *probeObj = probeVariant.canConvert<QObject*>()
+                               ? probeVariant.value<QObject*>()
+                               : nullptr;
 
         qDebug() << "root class=" << rootObj->metaObject()->className()
                  << " tf class=" << (tfObj ? tfObj->metaObject()->className() : "NULL")
@@ -237,27 +245,35 @@ int main(int argc, char **argv)
             QObject *rootObj = nullptr;
             QObject *tfObj = nullptr;
             QObject *engineObj = nullptr;
+            QObject *tmObj = nullptr;
+            QObject *probeObj = nullptr;
             int step = 0;
-            const int totalSteps = 14; // 0..13 (0-5 EN, 6-13 ZH)
+            const int totalSteps = 16; // 0..15 (0-5 EN, 6-14 ZH, 15 probe)
 
             // [Unit C] Pinned ZH assertions, set in their respective steps.
             bool okCandidate0 = true;        // step 7: candidate[0] == 你好
-            bool okPreedit = true;           // step 7/8: marked text while composing
-            bool okCommitDelta = true;       // step 8: commitHighlighted delta == 你好
-            bool okPunctDelta = true;        // step 9: punctuation delta == 我。
-            bool okBackspaceShrunk = true;   // step 10: preedit shrinks after backspace
-            bool okBackspaceCandidate = true;// step 10: candidate[0] == 你哈
-            bool okBackspaceCleared = true;  // step 10: deleting the last letter clears
-            bool okEscapeCancel = true;      // step 11: escape -> no composition
-            bool okPaging = true;            // step 12: page down/up changes page
-            bool okSimplified = true;        // step 13: ZH defaults to Simplified
-            bool okStrip = true;             // steps 7/8: strip grows/shrinks panel
+            bool okPreedit = true;           // step 7/9: marked text while composing
+            bool okCommitDelta = true;       // step 9: commitHighlighted delta == 你好
+            bool okPunctDelta = true;        // step 10: punctuation delta == 我。
+            bool okBackspaceShrunk = true;   // step 11: preedit shrinks after backspace
+            bool okBackspaceCandidate = true;// step 11: candidate[0] == 你哈
+            bool okBackspaceCleared = true;  // step 11: deleting the last letter clears
+            bool okEscapeCancel = true;      // step 12: escape -> no composition
+            bool okPaging = true;            // step 13: page down/up changes page
+            bool okSimplified = true;        // step 14: ZH defaults to Simplified
+            bool okStrip = true;             // steps 7/9: strip grows/shrinks panel
             bool okEnterStable = true;       // step 5: raw Enter does not insert text
+            bool okThemeSwitch = true;       // step 8: theme switch mid-composition,
+                                             //          field must not freeze
+            bool okProbe = true;             // step 15: focus move to non-input item
+                                             //          during composition -> field not frozen
         };
         StepState *state = new StepState;
         state->rootObj = rootObj;
         state->tfObj = tfObj;
         state->engineObj = engineObj;
+        state->tmObj = tmObj;
+        state->probeObj = probeObj;
 
         const QString displayNL = QString("\\n");
 
@@ -404,6 +420,71 @@ int main(int argc, char **argv)
                 break;
             }
             case 8: {
+                // [THEME-FREEZE] Switch the theme MID-composition (mirrors the
+                // demo app's theme-toggle button), then type a pinyin letter.
+                // The field must NOT freeze: composition must continue and the
+                // preedit must grow by the typed letter, with no raw char
+                // spilling into the text field.
+                {
+                    const QString preeditBefore = snapshotPreedit(state->engineObj);
+                    const QString textBefore = state->tfObj->property("text").toString();
+
+                    auto currentThemeName = [&]() {
+                        if (!state->tmObj)
+                            return QString();
+                        const QObject *ct =
+                            qobject_cast<const QObject*>(
+                                state->tmObj->property("currentTheme").value<QObject*>());
+                        return ct ? ct->property("themeName").toString()
+                                  : QString();
+                    };
+
+                    const QString themeBefore = currentThemeName();
+                    // Switch theme, exactly as the demo app's toggle button does.
+                    QObject *panel =
+                        state->rootObj->property("panel").value<QObject*>();
+                    if (panel)
+                        panel->setProperty("themeName", "defaultDark");
+                    const QString themeAfter = currentThemeName();
+
+                    // Type one more pinyin letter.
+                    callKeyClick(state->engineObj, Qt::Key_T, "t");
+
+                    const QString preeditAfter = snapshotPreedit(state->engineObj);
+                    const QString textAfter = state->tfObj->property("text").toString();
+                    const bool stillComposing =
+                        state->engineObj->property("hasComposition").toBool();
+
+                    // Restore: cancel the "nihaot" composition and re-compose
+                    // "nihao" so the following commit step pins its delta to 你好.
+                    callCancelComposition(state->engineObj);
+                    const struct { Qt::Key k; char t; } restoreKeys[] = {
+                        { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                        { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                    };
+                    for (auto &p : restoreKeys)
+                        callKeyClick(state->engineObj, p.k,
+                                    QString::fromLatin1(&p.t));
+
+                    // The theme must have actually changed, and the field must
+                    // still accept input (not be frozen).
+                    state->okThemeSwitch =
+                        (themeBefore != "defaultDark" && themeAfter == "defaultDark")
+                        && stillComposing
+                        && (preeditAfter != preeditBefore)
+                        && (textAfter == textBefore);
+                    qDebug() << "  [theme-switch] before=[" << themeBefore
+                               << "] after=[" << themeAfter
+                               << "] preedit [" << displayNewlines(preeditBefore)
+                               << "] -> [" << displayNewlines(preeditAfter)
+                               << "] stillComposing=" << stillComposing
+                               << " noRawInsert=" << (textAfter == textBefore)
+                               << " ok=" << state->okThemeSwitch;
+                    printSnapshot();
+                }
+                break;
+            }
+            case 9: {
                 // [ZH] Commit the highlighted (0th) candidate; pin its delta.
                 const QString before = state->tfObj->property("text").toString();
                 const bool ch = callCommitHighlighted(state->engineObj);
@@ -430,7 +511,7 @@ int main(int argc, char **argv)
                 }
                 break;
             }
-            case 9: {
+            case 10: {
                 // [ZH diag] Compose "wo" then punctuation '.' -> commit 我 + full-width 。
                 const struct { Qt::Key k; char t; } woKeys[] = {
                     { Qt::Key_W, 'w' }, { Qt::Key_O, 'o' },
@@ -448,7 +529,7 @@ int main(int argc, char **argv)
                 state->okPunctDelta = (pc && (punctDelta == zhWoPunct()));
                 break;
             }
-            case 10: {
+            case 11: {
                 // [ZH diag] Compose "nihao", press Backspace -> drops last pinyin.
                 const struct { Qt::Key k; char t; } zhKeys[] = {
                     { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
@@ -481,7 +562,7 @@ int main(int argc, char **argv)
                          << state->okBackspaceCleared;
                 break;
             }
-            case 11: {
+            case 12: {
                 // [ZH diag] Compose "nihao", press Escape -> cancel composition.
                 const struct { Qt::Key k; char t; } zhKeys[] = {
                     { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
@@ -495,7 +576,7 @@ int main(int argc, char **argv)
                 state->okEscapeCancel = (esc && !snapshotComposing(state->engineObj));
                 break;
             }
-            case 12: {
+            case 13: {
                 // [ZH] Paging: compose "ni", page forward, then back. The
                 // candidate strip's ‹ › buttons call this Q_INVOKABLE.
                 callKeyClick(state->engineObj, Qt::Key_N, "n");
@@ -526,7 +607,7 @@ int main(int argc, char **argv)
                 callSwitchLanguage(state->engineObj);
                 break;
             }
-            case 13: {
+            case 14: {
                 // [ZH] Simplified Chinese is the default: "zhongguo" must
                 // yield 中国, not the luna_pinyin schema's traditional 中國.
                 callSwitchLanguage(state->engineObj);
@@ -545,6 +626,135 @@ int main(int argc, char **argv)
                          << "] ok=" << state->okSimplified;
                 callCancelComposition(state->engineObj);
                 callSwitchLanguage(state->engineObj);
+                break;
+            }
+            case 15: {
+                // [PROBE / FOCUS-MOVE] Simulate the theme-toggle Button CLICK:
+                // move keyboard focus from the text field to a NON-input item
+                // (probeTarget) while a pinyin composition is active. This is
+                // exactly the setFocusObject -> requestHide path in
+                // VirtualKeyboardInputContext — the suspected freeze trigger.
+                // (The current step-8 theme switch changes theme WITHOUT moving
+                // focus, which is why that assertion stays green.)
+                //
+                // This run only OBSERVES: okProbe is left true so the existing
+                // green assertions are not masked while I read the raw state.
+                QQuickItem *probeItem =
+                    qobject_cast<QQuickItem*>(state->probeObj);
+                QQuickItem *fieldItem =
+                    qobject_cast<QQuickItem*>(state->tfObj);
+                if (!probeItem || !fieldItem) {
+                    qWarning() << "  [probe] missing probe or field item";
+                    break;
+                }
+
+                auto panelY = [&]() -> double {
+                    QObject *panel =
+                        state->rootObj->property("panel").value<QObject*>();
+                    return panel ? panel->property("y").toDouble() : -1.0;
+                };
+                auto fieldState = [&state, panelY, displayNL]() {
+                    qDebug()
+                        << "  [probe] text=["
+                        << displayNewlines(state->tfObj->property("text").toString())
+                        << "] inputMethodComposing="
+                        << state->tfObj->property("inputMethodComposing").toBool()
+                        << " hasComposition="
+                        << state->engineObj->property("hasComposition").toBool()
+                        << " preedit=["
+                        << displayNewlines(snapshotPreedit(state->engineObj))
+                        << "] candidates="
+                        << state->engineObj->property("numCandidates").toInt()
+                        << " panel.y=" << panelY() << " firstCand="
+                        << firstCandidateText(state->engineObj);
+                };
+
+                // Current language after step 14 is EN; switch to ZH to compose.
+                callSwitchLanguage(state->engineObj);
+
+                // Build the "nihao" composition (candidate strip + field preedit).
+                const struct { Qt::Key k; char t; } zhKeys[] = {
+                    { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                    { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                };
+                for (auto &p : zhKeys)
+                    callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                fieldState();
+
+                qDebug()
+                    << "  [probe] === NOW MOVE FOCUS TO NON-INPUT PROBE "
+                        "(simulates theme-Button click) ===";
+                fieldItem->setFocus(false);
+                probeItem->setFocus(true);
+                fieldState();
+                printSnapshot();
+
+                // --- RED ASSERTION (focus-move freeze) ---
+                // Immediately after moving focus to a non-input item, the field
+                // is FROZEN iff the keyboard closed while the composition is
+                // still orphaned (panel slid off + compActive), OR the field
+                // that held the composition was left stuck in a composing state
+                // (inputMethodComposing true / preedit overlay) even though the
+                // engine thinks the composition is over (the cancel's clear IME
+                // event went to the non-input focus object, not the composing
+                // field). A correct fix must cleanly cancel the composition AND
+                // reset the field's composing/preedit state.
+                {
+                    const double windowHeight =
+                        state->rootObj->property("height").toDouble();
+                    const double py = panelY();
+                    const bool panelClosed = (py >= windowHeight - 10.0);
+                    const bool compActive =
+                        state->engineObj->property("hasComposition").toBool();
+                    const bool fieldComposing =
+                        state->tfObj->property("inputMethodComposing").toBool();
+                    // A "frozen" field is either the keyboard closed while the
+                    // composition is still orphaned (panel slid off + compActive),
+                    // or the field that held the composition was left in a
+                    // stuck composing state (inputMethodComposing true / preedit
+                    // overlay) even though the engine thinks the composition is
+                    // over. Both leave the user staring at a dead field.
+                    const bool frozen = (panelClosed && compActive) || fieldComposing;
+                    qDebug()
+                        << "  [probe] panelClosed=" << panelClosed
+                           << " panel.y=" << py
+                           << " window.h=" << windowHeight
+                           << " compActive=" << compActive
+                           << " fieldComposing=" << fieldComposing
+                           << " frozen=" << frozen;
+                    state->okProbe = !frozen;
+                    qDebug() << "  [probe] OK_probe=" << state->okProbe
+                               << " (true = field not frozen)";
+                }
+
+                // Type a pinyin letter WHILE focus is on the non-input item.
+                // Frozen case: this does nothing to the field.
+                {
+                    const QString preBefore = snapshotPreedit(state->engineObj);
+                    const QString textBefore =
+                        state->tfObj->property("text").toString();
+                    callKeyClick(state->engineObj, Qt::Key_T, "t");
+                    fieldState();
+                    qDebug()
+                        << "  [probe] typed T while focused on probe: preedit "
+                           "changed=" << (snapshotPreedit(state->engineObj) != preBefore)
+                        << " fieldText changed="
+                           << (state->tfObj->property("text").toString() != textBefore);
+                }
+
+                // Recovery: click back on the field.
+                qDebug()
+                    << "  [probe] === NOW REFOCUS FIELD (user recovery) ===";
+                probeItem->setFocus(false);
+                fieldItem->setFocus(true);
+                fieldState();
+                printSnapshot();
+
+                // Cleanup: cancel composition and return to EN so the final
+                // text assertion is unchanged.
+                callCancelComposition(state->engineObj);
+                callSwitchLanguage(state->engineObj);
+                fieldState();
                 break;
             }
             default:
@@ -572,6 +782,8 @@ int main(int argc, char **argv)
                 const bool okPreedit = state->okPreedit;
                 const bool okStrip = state->okStrip;
                 const bool okEnterStable = state->okEnterStable;
+                const bool okThemeSwitch = state->okThemeSwitch;
+                const bool okProbe = state->okProbe;
                 // Pin the whole result, not just substrings: a stray newline
                 // or suffix must fail the smoke test.
                 const QString expected = "aHello" + zhText() + QChar(0x0a)
@@ -581,7 +793,7 @@ int main(int argc, char **argv)
                     okA && okHello && okZh && okNewline && okExact
                     && okCand0 && okCommit && okPunct && okBackspace && okEscape
                     && okPaging && okSimplified && okPreedit && okStrip
-                    && okEnterStable;
+                    && okEnterStable && okThemeSwitch && okProbe;
                 qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
                          << " OK_zh=" << okZh << " OK_newline=" << okNewline
                          << " OK_exact=" << okExact
@@ -592,6 +804,7 @@ int main(int argc, char **argv)
                          << " OK_backspace=" << okBackspace
                          << " OK_escape=" << okEscape
                          << " OK_enter=" << okEnterStable
+                         << " OK_themeSwitch=" << okThemeSwitch
                          << " OK_paging=" << okPaging
                          << " OK_simplified=" << okSimplified
                          << " OK_strip=" << okStrip
