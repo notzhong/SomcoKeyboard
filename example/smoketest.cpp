@@ -767,22 +767,21 @@ int main(int argc, char **argv)
                 break;
             }
             case 16: {
-                // [FOCUS-LOSS / HIDE] Two trigger points where a residual
-                // pinyin composition can outlive the field:
+                // [FOCUS-LOSS / HIDE] Three trigger points where a residual
+                // pinyin composition can outlive the field. Each must now
+                // DISCARD it (cancel rime composition + re-clear the preedit),
+                // never committing raw pinyin as plain English text:
                 //   16a  hide-key path : ctx.requestHide() -> hideInputPanel()
-                //                   (commit residual pinyin before setFocus(false))
+                //                   (discard residual pinyin before setFocus(false))
                 //   16b  focus-loss    : setFocus(false) then move focus to the
-                //                   non-input probe item -> non-input branch, the
-                //                   UNCHANGED discard path (no commit, no leak).
+                //                   non-input probe item -> non-input branch,
+                //                   which already discards (no commit, no leak).
                 //   16c  true-null     : setFocusObject(nullptr) directly (focus
-                //                   fully lost) -> null branch (commit).
+                //                   fully lost) -> null branch (discard).
                 //
-                // 16a and 16c must COMMIT the residual pinyin ("ni hao", verbatim
-                // word spaces) as plain English text into the field AND clear the
+                // All three are verified with the same predicate: no raw-pinyin
+                // leak ("ni hao" / "nihao" in the field text) AND no stuck
                 // composing state (hasComposition / inputMethodComposing -> false).
-                // 16b must DISCARD it: the unchanged non-input branch cancels the
-                // composition without committing, so the raw pinyin must not leak
-                // into the document text.
                 QObject *ctxObj = state->rootObj->property("ctx").value<QObject*>();
                 QQuickItem *fieldItem = qobject_cast<QQuickItem*>(state->tfObj);
                 QQuickItem *probeItem = qobject_cast<QQuickItem*>(state->probeObj);
@@ -808,7 +807,7 @@ int main(int argc, char **argv)
                         << displayNewlines(snapshotPreedit(state->engineObj))
                         << "] panel.y=" << panelY();
                 };
-                // 16b: no raw-pinyin leak AND no stuck composing state.
+                // 16a/16b/16c: no raw-pinyin leak AND no stuck composing state.
                 auto cleanNoLeak = [&state]() -> bool {
                     const bool comp =
                         state->engineObj->property("hasComposition").toBool();
@@ -819,18 +818,6 @@ int main(int argc, char **argv)
                     const bool plainLeak =
                         text.contains("nihao") || text.contains("ni hao");
                     return !plainLeak && !comp && !fieldComp;
-                };
-                // 16a/16c: pinyin landed as plain text AND no stuck composing state.
-                auto committedAndClean = [&state]() -> bool {
-                    const bool comp =
-                        state->engineObj->property("hasComposition").toBool();
-                    const bool fieldComp =
-                        state->tfObj->property("inputMethodComposing").toBool();
-                    const QString text =
-                        state->tfObj->property("text").toString();
-                    const bool committed =
-                        text.contains("nihao") || text.contains("ni hao");
-                    return committed && !comp && !fieldComp;
                 };
                 auto composeNihao = [&]() {
                     const struct { Qt::Key k; char t; } zhKeys[] = {
@@ -844,19 +831,10 @@ int main(int argc, char **argv)
                     callCancelComposition(state->engineObj);
                     callSwitchLanguage(state->engineObj);
                 };
-                auto restoreField = [&state, &dump]() {
-                    // 16a/16c committed "ni hao" as plain text, so the document
-                    // now carries it. Restore the exact final expected text so the
-                    // tail okExact() assertion still holds.
-                    state->tfObj->setProperty("text",
-                        "aHello" + zhText() + QChar(0x0a) + zhText() +
-                        zhWoPunct());
-                    dump();
-                };
 
                 // ----- 16a: hide-key path (ctx.requestHide -> hideInputPanel) -----
                 qDebug() << "  [16] === 16a compose 'nihao' then ctx.requestHide() "
-                             "(hide-key -> commit) ===";
+                             "(hide-key -> discard) ===";
                 callSwitchLanguage(state->engineObj);
                 fieldItem->setFocus(true);
                 composeNihao();
@@ -873,9 +851,9 @@ int main(int argc, char **argv)
                     qWarning() << "  [16] requestHide not dispatched";
                 QCoreApplication::processEvents();
                 dump();
-                state->okHideKey = committedAndClean();
+                state->okHideKey = cleanNoLeak();
                 qDebug() << "  [16] OK_hideKey=" << state->okHideKey
-                           << " (true = pinyin committed as plain text, not stuck)";
+                           << " (true = residual pinyin discarded, no leak, not stuck)";
                 fieldItem->setFocus(true);
                 cancelEng();
                 dump();
@@ -884,11 +862,11 @@ int main(int argc, char **argv)
                 qDebug() << "  [16] === 16b setFocus(false) + probe focus (non-input "
                              "branch -> discard, no commit) ===";
                 callSwitchLanguage(state->engineObj);
-                // Reset the document to the known base value: 16a already committed
-                // a residual "ni hao" as plain text, so without this reset a fresh
-                // leak in 16b would be indistinguishable from the pre-existing commit.
-                // The clean non-input branch discards the in-flight pinyin, leaving the
-                // text at the base value, which cleanNoLeak() (no "ni hao", no composing)
+                // Reset the document to the known base value defensively: if any
+                // prior step had leaked pinyin, a fresh 16b leak would be
+                // indistinguishable from pre-existing text. The clean non-input
+                // branch discards the in-flight pinyin, leaving the text at the
+                // base value, which cleanNoLeak() (no "ni hao", no composing)
                 // therefore verifies.
                 state->tfObj->setProperty("text",
                     "aHello" + zhText() + QChar(0x0a) + zhText() + zhWoPunct());
@@ -926,16 +904,16 @@ int main(int argc, char **argv)
                 vki->setFocusObject(nullptr);
                 QCoreApplication::processEvents();
                 dump();
-                state->okNullBranch = committedAndClean();
+                state->okNullBranch = cleanNoLeak();
                 qDebug() << "  [16] OK_nullBranch=" << state->okNullBranch
-                             << " (true = pinyin committed as plain text, not stuck)";
+                             << " (true = residual pinyin discarded, no leak, not stuck)";
                 fieldItem->setFocus(true);
                 cancelEng();
                 dump();
 
-                // 16a/16c committed residual pinyin into the document; restore the
-                // exact expected final text so the tail okExact() assertion holds.
-                restoreField();
+                // 16a/16b/16c all discard the residual pinyin, so the document
+                // already carries the expected base text; the tail okExact()
+                // assertion holds without any restore.
                 break;
             }
 

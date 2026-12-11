@@ -103,17 +103,18 @@ void VirtualKeyboardInputContext::hideInputPanel()
     d->UserHideRequested = false;
     if (d->FocusItem && d->FocusItem->inputMethodQuery(Qt::ImEnabled).toBool())
     {
-        // Commit the residual pinyin to the field as plain English text before
-        // it loses focus, so its preedit is not frozen in "composing" after the
-        // panel is hidden and the user does not lose what they typed. The field
-        // still holds focus here; commitPreeditToItem() delivers the preedit
-        // (verbatim, word spaces preserved) as a commitString event to it
-        // directly (not via QGuiApplication::focusObject, which is about to fall
-        // through to a non-input object / null that ignores IME events), then
-        // cancels the composition and re-clears the field's preedit overlay.
+        // Discard the residual pinyin composition before the field loses focus,
+        // so the field's preedit overlay and composing state reset instead of
+        // raw pinyin letters being committed to it as plain English text. The
+        // field still holds focus here, but QGuiApplication::focusObject() is
+        // about to fall through to a non-input object / null that ignores IME
+        // events, so the composition cancel is re-sent to the composing field
+        // directly via clearPreeditOnItem(), mirroring the non-input focus-loss
+        // branch below.
         if (d->InputEngine->hasComposition())
         {
-            d->InputEngine->commitPreeditToItem(d->FocusItem);
+            d->InputEngine->cancelComposition();
+            d->InputEngine->clearPreeditOnItem(d->FocusItem);
         }
         // if the current focus item accepts input, clear its focus to ensure visual consistency
         d->FocusItem->setFocus(false);
@@ -151,13 +152,16 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
         //
         // d->FocusItem is still the composing field (we return before replacing
         // it below), and QGuiApplication::focusObject() is now null and ignores
-        // IME events. commitPreeditToItem() therefore delivers the residual
-        // pinyin as plain English text (verbatim, word spaces preserved) via a
-        // commitString event to the composing field directly, cancels the
-        // composition, and re-clears the field's preedit overlay.
+        // IME events. cancelComposition() therefore discards the residual pinyin
+        // (nothing is committed to the field), and clearPreeditOnItem()
+        // re-sends the empty-preedit IME event to the composing field directly,
+        // resetting its preedit overlay and composing state. Mirrors the
+        // non-input focus-loss branch below; the raw pinyin is dropped, not
+        // committed.
         if (d->InputEngine->hasComposition() && d->FocusItem)
         {
-            d->InputEngine->commitPreeditToItem(d->FocusItem);
+            d->InputEngine->cancelComposition();
+            d->InputEngine->clearPreeditOnItem(d->FocusItem);
         }
         return;
     }
