@@ -5,7 +5,12 @@
 #include <QMetaObject>
 #include <QTimer>
 #include <QDebug>
-#include <5.15.2/QtGui/qpa/qplatforminputcontext.h>
+// QPA input-context header (needed for the QPlatformInputContext cast in case
+// 16).  This Qt layout nests each module's private/qpa tree under
+// <qt-prefix>/include/QtGui/<qt-version>/QtGui/qpa/, which example/CMakeLists.txt
+// exposes to the smoketest target; the plain include form resolves on both
+// Qt 5 and Qt 6.
+#include <qpa/qplatforminputcontext.h>
 #if QT_VERSION_MAJOR >= 6
   // qputenv()/qEnvironmentVariable() live in <qtenvironmentvariables.h> in Qt6.
 #include <qtenvironmentvariables.h>

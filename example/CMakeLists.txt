@@ -29,6 +29,31 @@ target_link_libraries(SomcoKeyboard_smoketest PRIVATE
   Qt::Quick
 )
 
+# Case 16 of the smoketest casts the QPA input context to QPlatformInputContext.
+# That header lives (on this Qt layout) in the per-module private/qpa tree
+#   <qt-prefix>/include/QtGui/<qt-version>/QtGui/qpa/qplatforminputcontext.h
+# which the plugin in src/ gets via Qt::GuiPrivate.  Locate it relative to the
+# Qt install (derived from the Qt${QT_VERSION_MAJOR}_DIR config dir) and expose
+# the tree to the smoketest, so the plain #include <qpa/qplatforminputcontext.h>
+# resolves on both Qt 5 and Qt 6.
+set(_qt_prefix "${Qt${QT_VERSION_MAJOR}_DIR}")
+get_filename_component(_qt_prefix "${_qt_prefix}" DIRECTORY)   # <qt-prefix>/lib/cmake
+get_filename_component(_qt_prefix "${_qt_prefix}" DIRECTORY)   # <qt-prefix>/lib
+get_filename_component(_qt_prefix "${_qt_prefix}" DIRECTORY)   # <qt-prefix>
+set(_qt_ver "${Qt${QT_VERSION_MAJOR}_VERSION}")
+# First try the standard private/qpa location; fall back to the alternative
+# layout some Qt installations use.  Exactly one of these two must hold.
+set(SOMCO_QPA_INCLUDE_DIR "${_qt_prefix}/include/QtGui/${_qt_ver}/QtGui")
+if(NOT EXISTS "${SOMCO_QPA_INCLUDE_DIR}/qpa/qplatforminputcontext.h")
+  set(SOMCO_QPA_INCLUDE_DIR "${_qt_prefix}/include/QtGui/${_qt_ver}")
+endif()
+if(NOT EXISTS "${SOMCO_QPA_INCLUDE_DIR}/qpa/qplatforminputcontext.h")
+  message(FATAL_ERROR
+    "Cannot locate qpa/qplatforminputcontext.h for the smoketest; expected under "
+    "${_qt_prefix}/include/QtGui. Needed by example/smoketest.cpp (case 16).")
+endif()
+target_include_directories(SomcoKeyboard_smoketest PRIVATE "${SOMCO_QPA_INCLUDE_DIR}")
+
 target_compile_definitions(${PROJECT_NAME} PRIVATE QT_DEPRECATED_WARNINGS)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
