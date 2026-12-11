@@ -5,6 +5,7 @@
 #include <QMetaObject>
 #include <QTimer>
 #include <QDebug>
+#include <5.15.2/QtGui/qpa/qplatforminputcontext.h>
 #if QT_VERSION_MAJOR >= 6
   // qputenv()/qEnvironmentVariable() live in <qtenvironmentvariables.h> in Qt6.
 #include <qtenvironmentvariables.h>
@@ -215,6 +216,7 @@ int main(int argc, char **argv)
         QVariant engVariant = rootObj->property("engine");
         QVariant tmVariant = rootObj->property("tm");
         QVariant probeVariant = rootObj->property("probe");
+        QVariant ctxVariant = rootObj->property("ctx");
         QObject *tfObj = tfVariant.canConvert<QObject*>()
                             ? tfVariant.value<QObject*>()
                             : nullptr;
@@ -227,11 +229,15 @@ int main(int argc, char **argv)
         QObject *probeObj = probeVariant.canConvert<QObject*>()
                                ? probeVariant.value<QObject*>()
                                : nullptr;
+        QObject *ctxObj = ctxVariant.canConvert<QObject*>()
+                             ? ctxVariant.value<QObject*>()
+                             : nullptr;
 
         qDebug() << "root class=" << rootObj->metaObject()->className()
                  << " tf class=" << (tfObj ? tfObj->metaObject()->className() : "NULL")
                  << " tf objName=" << (tfObj ? tfObj->objectName() : "")
                  << " engine class=" << (engineObj ? engineObj->metaObject()->className() : "NULL")
+                 << " ctx class=" << (ctxObj ? ctxObj->metaObject()->className() : "NULL")
                  << " inputMethod=" << (app.inputMethod() ? "yes" : "no");
 
         if (!tfObj || !engineObj) {
@@ -248,7 +254,7 @@ int main(int argc, char **argv)
             QObject *tmObj = nullptr;
             QObject *probeObj = nullptr;
             int step = 0;
-            const int totalSteps = 16; // 0..15 (0-5 EN, 6-14 ZH, 15 probe)
+            const int totalSteps = 17; // 0..16 (0-5 EN, 6-14 ZH, 15 probe, 16 focus-loss/hide)
 
             // [Unit C] Pinned ZH assertions, set in their respective steps.
             bool okCandidate0 = true;        // step 7: candidate[0] == 你好
@@ -267,6 +273,9 @@ int main(int argc, char **argv)
                                              //          field must not freeze
             bool okProbe = true;             // step 15: focus move to non-input item
                                              //          during composition -> field not frozen
+            bool okHideKey = true;           // step 16a: hide-key commits residual pinyin
+            bool okFocusLoss = true;         // step 16b: setFocus(false) -> non-input branch
+            bool okNullBranch = true;        // step 16c: true-null branch commits pinyin
         };
         StepState *state = new StepState;
         state->rootObj = rootObj;
@@ -757,6 +766,179 @@ int main(int argc, char **argv)
                 fieldState();
                 break;
             }
+            case 16: {
+                // [FOCUS-LOSS / HIDE] Two trigger points where a residual
+                // pinyin composition can outlive the field:
+                //   16a  hide-key path : ctx.requestHide() -> hideInputPanel()
+                //                   (commit residual pinyin before setFocus(false))
+                //   16b  focus-loss    : setFocus(false) then move focus to the
+                //                   non-input probe item -> non-input branch, the
+                //                   UNCHANGED discard path (no commit, no leak).
+                //   16c  true-null     : setFocusObject(nullptr) directly (focus
+                //                   fully lost) -> null branch (commit).
+                //
+                // 16a and 16c must COMMIT the residual pinyin ("ni hao", verbatim
+                // word spaces) as plain English text into the field AND clear the
+                // composing state (hasComposition / inputMethodComposing -> false).
+                // 16b must DISCARD it: the unchanged non-input branch cancels the
+                // composition without committing, so the raw pinyin must not leak
+                // into the document text.
+                QObject *ctxObj = state->rootObj->property("ctx").value<QObject*>();
+                QQuickItem *fieldItem = qobject_cast<QQuickItem*>(state->tfObj);
+                QQuickItem *probeItem = qobject_cast<QQuickItem*>(state->probeObj);
+                if (!ctxObj || !fieldItem || !probeItem) {
+                    qWarning() << "  [16] missing ctx / field / probe item";
+                    break;
+                }
+
+                auto panelY = [&]() -> double {
+                    QObject *panel =
+                        state->rootObj->property("panel").value<QObject*>();
+                    return panel ? panel->property("y").toDouble() : -1.0;
+                };
+                auto dump = [&state, panelY]() {
+                    qDebug()
+                        << "  [16] text=["
+                        << displayNewlines(state->tfObj->property("text").toString())
+                        << "] inputMethodComposing="
+                        << state->tfObj->property("inputMethodComposing").toBool()
+                        << " hasComposition="
+                        << state->engineObj->property("hasComposition").toBool()
+                        << " preedit=["
+                        << displayNewlines(snapshotPreedit(state->engineObj))
+                        << "] panel.y=" << panelY();
+                };
+                // 16b: no raw-pinyin leak AND no stuck composing state.
+                auto cleanNoLeak = [&state]() -> bool {
+                    const bool comp =
+                        state->engineObj->property("hasComposition").toBool();
+                    const bool fieldComp =
+                        state->tfObj->property("inputMethodComposing").toBool();
+                    const QString text =
+                        state->tfObj->property("text").toString();
+                    const bool plainLeak =
+                        text.contains("nihao") || text.contains("ni hao");
+                    return !plainLeak && !comp && !fieldComp;
+                };
+                // 16a/16c: pinyin landed as plain text AND no stuck composing state.
+                auto committedAndClean = [&state]() -> bool {
+                    const bool comp =
+                        state->engineObj->property("hasComposition").toBool();
+                    const bool fieldComp =
+                        state->tfObj->property("inputMethodComposing").toBool();
+                    const QString text =
+                        state->tfObj->property("text").toString();
+                    const bool committed =
+                        text.contains("nihao") || text.contains("ni hao");
+                    return committed && !comp && !fieldComp;
+                };
+                auto composeNihao = [&]() {
+                    const struct { Qt::Key k; char t; } zhKeys[] = {
+                        { Qt::Key_N, 'n' }, { Qt::Key_I, 'i' },
+                        { Qt::Key_H, 'h' }, { Qt::Key_A, 'a' }, { Qt::Key_O, 'o' },
+                    };
+                    for (auto &p : zhKeys)
+                        callKeyClick(state->engineObj, p.k, QString::fromLatin1(&p.t));
+                };
+                auto cancelEng = [&]() {
+                    callCancelComposition(state->engineObj);
+                    callSwitchLanguage(state->engineObj);
+                };
+                auto restoreField = [&state, &dump]() {
+                    // 16a/16c committed "ni hao" as plain text, so the document
+                    // now carries it. Restore the exact final expected text so the
+                    // tail okExact() assertion still holds.
+                    state->tfObj->setProperty("text",
+                        "aHello" + zhText() + QChar(0x0a) + zhText() +
+                        zhWoPunct());
+                    dump();
+                };
+
+                // ----- 16a: hide-key path (ctx.requestHide -> hideInputPanel) -----
+                qDebug() << "  [16] === 16a compose 'nihao' then ctx.requestHide() "
+                             "(hide-key -> commit) ===";
+                callSwitchLanguage(state->engineObj);
+                fieldItem->setFocus(true);
+                composeNihao();
+                dump();
+                bool hid = false;
+#if QT_VERSION_MAJOR >= 6
+                hid = QMetaObject::invokeMethod(ctxObj, "requestHide");
+#else
+                hid = QMetaObject::invokeMethod(ctxObj, "requestHide",
+                                                  Qt::AutoConnection,
+                                                  QGenericReturnArgument());
+#endif
+                if (!hid)
+                    qWarning() << "  [16] requestHide not dispatched";
+                QCoreApplication::processEvents();
+                dump();
+                state->okHideKey = committedAndClean();
+                qDebug() << "  [16] OK_hideKey=" << state->okHideKey
+                           << " (true = pinyin committed as plain text, not stuck)";
+                fieldItem->setFocus(true);
+                cancelEng();
+                dump();
+
+                // ----- 16b: focus falls to the NON-input probe (discard, unchanged)
+                qDebug() << "  [16] === 16b setFocus(false) + probe focus (non-input "
+                             "branch -> discard, no commit) ===";
+                callSwitchLanguage(state->engineObj);
+                // Reset the document to the known base value: 16a already committed
+                // a residual "ni hao" as plain text, so without this reset a fresh
+                // leak in 16b would be indistinguishable from the pre-existing commit.
+                // The clean non-input branch discards the in-flight pinyin, leaving the
+                // text at the base value, which cleanNoLeak() (no "ni hao", no composing)
+                // therefore verifies.
+                state->tfObj->setProperty("text",
+                    "aHello" + zhText() + QChar(0x0a) + zhText() + zhWoPunct());
+                fieldItem->setFocus(true);
+                composeNihao();
+                dump();
+                fieldItem->setFocus(false);
+                probeItem->setFocus(true);
+                QCoreApplication::processEvents();
+                dump();
+                state->okFocusLoss = cleanNoLeak();
+                qDebug() << "  [16] OK_focusLoss=" << state->okFocusLoss
+                           << " (true = no plain-pinyin leak, no stuck composing)";
+                probeItem->setFocus(false);
+                fieldItem->setFocus(true);
+                cancelEng();
+                dump();
+
+                // ----- 16c: TRUE null branch (setFocusObject(nullptr) directly) -----
+                QPlatformInputContext *vki =
+                    qobject_cast<QPlatformInputContext*>(ctxObj);
+                if (!vki) {
+                    qWarning() << "  [16] FATAL: ctx is not a QPlatformInputContext"
+                               << " class="
+                               << (ctxObj ? ctxObj->metaObject()->className() : "NULL");
+                    state->okNullBranch = false;
+                    break;
+                }
+                callSwitchLanguage(state->engineObj);
+                fieldItem->setFocus(true);
+                composeNihao();
+                dump();
+                qDebug() << "  [16] 16c: calling ctx->setFocusObject(nullptr) "
+                             "(true-null branch)";
+                vki->setFocusObject(nullptr);
+                QCoreApplication::processEvents();
+                dump();
+                state->okNullBranch = committedAndClean();
+                qDebug() << "  [16] OK_nullBranch=" << state->okNullBranch
+                             << " (true = pinyin committed as plain text, not stuck)";
+                fieldItem->setFocus(true);
+                cancelEng();
+                dump();
+
+                // 16a/16c committed residual pinyin into the document; restore the
+                // exact expected final text so the tail okExact() assertion holds.
+                restoreField();
+                break;
+            }
+
             default:
                 break;
             }
@@ -783,6 +965,9 @@ int main(int argc, char **argv)
                 const bool okStrip = state->okStrip;
                 const bool okEnterStable = state->okEnterStable;
                 const bool okThemeSwitch = state->okThemeSwitch;
+                const bool okHideKey = state->okHideKey;
+                const bool okFocusLoss = state->okFocusLoss;
+                const bool okNullBranch = state->okNullBranch;
                 const bool okProbe = state->okProbe;
                 // Pin the whole result, not just substrings: a stray newline
                 // or suffix must fail the smoke test.
@@ -793,7 +978,8 @@ int main(int argc, char **argv)
                     okA && okHello && okZh && okNewline && okExact
                     && okCand0 && okCommit && okPunct && okBackspace && okEscape
                     && okPaging && okSimplified && okPreedit && okStrip
-                    && okEnterStable && okThemeSwitch && okProbe;
+                    && okEnterStable && okThemeSwitch && okProbe
+                    && okHideKey && okFocusLoss && okNullBranch;
                 qDebug() << "OK_a=" << okA << " OK_Hello=" << okHello
                          << " OK_zh=" << okZh << " OK_newline=" << okNewline
                          << " OK_exact=" << okExact
@@ -808,6 +994,9 @@ int main(int argc, char **argv)
                          << " OK_paging=" << okPaging
                          << " OK_simplified=" << okSimplified
                          << " OK_strip=" << okStrip
+                         << " OK_hideKey=" << okHideKey
+                         << " OK_focusLoss=" << okFocusLoss
+                         << " OK_nullBranch=" << okNullBranch
                          << " ALL_OK=" << allOk;
                 delete state;
                 QCoreApplication::exit(allOk ? 0 : 1);

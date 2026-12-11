@@ -88,6 +88,28 @@ static void sendPreeditToItem(const QString& text, QObject* item = nullptr)
     QCoreApplication::sendEvent(target, &event);
 }
 
+// Deliver a commitString IME event to the given item, inserting `text` at the
+// cursor. `item` is the explicit target; when null it falls back to
+// QGuiApplication::focusObject(). Passing the composing field directly matters
+// when focus has moved to a non-input item or null, which would ignore the
+// commit otherwise and lose the pinyin.
+//
+// A commitString event replaces the marked preedit range with the given
+// string (the same mechanism commitText() uses to replace a candidate's preedit
+// with the chosen candidate), so this is what "commit the residual pinyin as
+// English text" means.
+static bool sendCommitToItem(const QString& text, QObject* item = nullptr)
+{
+    if (text.isEmpty())
+        return false;
+    QObject* target = item ? item : QGuiApplication::focusObject();
+    if (!target)
+        return false;
+    QInputMethodEvent commitEvent{QString(), QList<QInputMethodEvent::Attribute>()};
+    commitEvent.setCommitString(text);
+    return QCoreApplication::sendEvent(target, &commitEvent);
+}
+
 /**
  * Private data class
  */
@@ -511,6 +533,50 @@ void DeclarativeInputEngine::clearPreeditOnItem(QObject* item)
     if (!item)
         return;
     sendPreeditToItem(QString(), item);
+}
+
+// Commit the current pinyin preedit as plain English text to the given item,
+// then cancel the composition and clear the item's preedit overlay.
+//
+// Used when the composing field loses focus (true null branch) or the keyboard
+// is hidden: the residual pinyin is delivered as real text (not discarded) so
+// the user does not lose what they typed. The preedit is captured verbatim
+// (word spaces preserved, e.g. "ni hao") *before* any state change, inserted via
+// a commitString event delivered to the composing item directly (not through
+// QGuiApplication::focusObject, which may be a non-input item or null here),
+// and the rime composition is then cancelled. Idempotent: a no-op when there is
+// no active composition.
+void DeclarativeInputEngine::commitPreeditToItem(QObject* item)
+{
+    if (!item)
+        return;
+    if (d->languageMode != LanguageMode::Chinese || !d->rimeReady
+        || !hasComposition())
+        return;
+
+    // Capture the raw pinyin before any state change (verbatim rime preedit,
+    // word spaces preserved, e.g. "ni hao" for N,I,H,A,O).
+    const QString preedit = d->lastSnapshot.preedit;
+    if (preedit.isEmpty())
+        return;
+
+    // Land the residual pinyin as plain English text: deliver a commitString
+    // event to the composing field directly. This replaces the marked preedit
+    // range with the pinyin string, leaving the typed text in place as real
+    // document text rather than a frozen or discarded preedit.
+    sendCommitToItem(preedit, item);
+
+    // Discard the rime composition and re-publish the snapshot so the QML
+    // properties (hasComposition/preedit/candidates) and the empty-preedit IME
+    // event update to the idle state.
+    RimeEngine::instance().cancel();
+    refreshSnapshot();
+
+    // Re-send the "composition cleared" event to the field itself so its
+    // inputMethodComposing state / preedit overlay reset: the focus object is a
+    // non-input object or null here and ignores IME events, so the focus-object
+    // routed clear from refreshSnapshot() never reaches the composing field.
+    clearPreeditOnItem(item);
 }
 
 

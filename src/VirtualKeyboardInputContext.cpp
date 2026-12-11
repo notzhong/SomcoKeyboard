@@ -103,6 +103,18 @@ void VirtualKeyboardInputContext::hideInputPanel()
     d->UserHideRequested = false;
     if (d->FocusItem && d->FocusItem->inputMethodQuery(Qt::ImEnabled).toBool())
     {
+        // Commit the residual pinyin to the field as plain English text before
+        // it loses focus, so its preedit is not frozen in "composing" after the
+        // panel is hidden and the user does not lose what they typed. The field
+        // still holds focus here; commitPreeditToItem() delivers the preedit
+        // (verbatim, word spaces preserved) as a commitString event to it
+        // directly (not via QGuiApplication::focusObject, which is about to fall
+        // through to a non-input object / null that ignores IME events), then
+        // cancels the composition and re-clears the field's preedit overlay.
+        if (d->InputEngine->hasComposition())
+        {
+            d->InputEngine->commitPreeditToItem(d->FocusItem);
+        }
         // if the current focus item accepts input, clear its focus to ensure visual consistency
         d->FocusItem->setFocus(false);
     }
@@ -130,6 +142,23 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
 
     if (!object)
     {
+        // Focus is fully lost (null) -- e.g. the window was hidden or the input
+        // widget was deleted. There is no successor field to take the composition,
+        // and the base QPlatformInputContext::setFocusObject() is a no-op, so only
+        // this plugin can dispose of the in-flight pinyin. Without this the
+        // preedit overlay and the field's composing state (inputMethodComposing)
+        // are orphaned and the field is left frozen in "composing".
+        //
+        // d->FocusItem is still the composing field (we return before replacing
+        // it below), and QGuiApplication::focusObject() is now null and ignores
+        // IME events. commitPreeditToItem() therefore delivers the residual
+        // pinyin as plain English text (verbatim, word spaces preserved) via a
+        // commitString event to the composing field directly, cancels the
+        // composition, and re-clears the field's preedit overlay.
+        if (d->InputEngine->hasComposition() && d->FocusItem)
+        {
+            d->InputEngine->commitPreeditToItem(d->FocusItem);
+        }
         return;
     }
 

@@ -245,6 +245,20 @@ public:
     void clearPreeditOnItem(QObject* item);
 
     /**
+     * Commits the current pinyin preedit as plain English text to the given
+     * item, then cancels the composition and clears the item's preedit.
+     *
+     * Used when the composing field loses focus / the keyboard is hidden: the
+     * residual pinyin must land as real text (not be frozen as a preedit) so
+     * the user does not lose what they typed. The preedit is captured before
+     * any state change, inserted via a commitString event delivered to the item
+     * directly (not through QGuiApplication::focusObject, which may be a
+     * non-input item or null at this point), and the rime composition is then
+     * cancelled. Idempotent: a no-op when there is no active composition.
+     */
+    void commitPreeditToItem(QObject* item);
+
+    /**
      * Informs the engine about the current keyboard rectangle. This should be
      * called whenever the keyboard's geometry changes (e.g., during resizing
      * or repositioning).

@@ -25,6 +25,7 @@ ApplicationWindow {
     property var panel: inputPanel
     property var tm: ThemeManager
     property var probe: probeTarget
+    property var ctx: InputContext
 
     TextField {
         id: textField
