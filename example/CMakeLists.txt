@@ -54,6 +54,28 @@ if(NOT EXISTS "${SOMCO_QPA_INCLUDE_DIR}/qpa/qplatforminputcontext.h")
 endif()
 target_include_directories(SomcoKeyboard_smoketest PRIVATE "${SOMCO_QPA_INCLUDE_DIR}")
 
+# --- widget-based e2e: x-project's real field type (QWidget QLineEdit) ----
+# Drives InputEngine.virtualKeyClick() against a focused QWidget QLineEdit and
+# InputContext.requestHide() (the HideKey click on the embedded panel), then
+# asserts the residual pinyin is DISCARDED (no composition / candidates /
+# preedit, field untouched). This is the seam the QQuickItem-only smoketest
+# cannot reach: setFocusObject() early-returns for non-QQuickItems so the
+# plugin's discard guard (keyed on d->FocusItem) never fires for a QLineEdit.
+if(QT_VERSION_MAJOR EQUAL 6)
+  qt_add_executable(SomcoKeyboard_widget_e2e WIN32 MACOSX_BUNDLE
+                    widget_e2e.cpp qml.qrc icons/icons.qrc)
+else()
+  add_executable(SomcoKeyboard_widget_e2e WIN32 MACOSX_BUNDLE
+                 widget_e2e.cpp qml.qrc icons/icons.qrc)
+endif()
+target_compile_definitions(SomcoKeyboard_widget_e2e PRIVATE QT_DEPRECATED_WARNINGS)
+target_link_libraries(SomcoKeyboard_widget_e2e PRIVATE
+  Qt::Core
+  Qt::Gui
+  Qt::Widgets
+  Qt::Quick
+)
+
 target_compile_definitions(${PROJECT_NAME} PRIVATE QT_DEPRECATED_WARNINGS)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

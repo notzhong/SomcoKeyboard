@@ -5,6 +5,7 @@
 #include <QPropertyAnimation>
 #include <QtQuick/qquickitem.h>
 #include <QtQuick/qquickwindow.h>
+#include <QWidget>
 
 #include "DeclarativeInputEngine.h"
 #include "EnterKeyAction.hpp"
@@ -23,6 +24,15 @@ public:
 
     QQuickFlickable* Flickable;
     QQuickItem* FocusItem;
+    /**
+     * The currently composing input item: the last focus object that accepts
+     * IME input. Recorded generically (any QObject, not just QQuickItem) in
+     * every setFocusObject() branch — x-project's real input fields are widget
+     * QLineEdits, for which FocusItem is null (dynamic_cast<QQuickItem*> fails),
+     * so only ComposingItem can route the hide/focus-loss discard to the
+     * composing field.
+     */
+    QPointer<QObject> ComposingItem;
     bool Visible;
     /**
      * Gate for explicit hide requests: only requestHide() (the hide key on
@@ -36,7 +46,7 @@ public:
 };
 
 VirtualKeyboardInputContextPrivate::VirtualKeyboardInputContextPrivate()
-    : Flickable(0), FocusItem(0), Visible(false), InputEngine(new DeclarativeInputEngine()), Themes(new ThemeManager())
+    : Flickable(0), FocusItem(0), ComposingItem(0), Visible(false), InputEngine(new DeclarativeInputEngine()), Themes(new ThemeManager())
 {
 }
 
@@ -101,21 +111,24 @@ void VirtualKeyboardInputContext::hideInputPanel()
         return;
     }
     d->UserHideRequested = false;
+    // Discard any residual pinyin composition on hide, keyed on
+    // d->ComposingItem (recorded for every focus, QQuickItem or QWidget) and
+    // unconditional on hasComposition(). This cannot be keyed on d->FocusItem
+    // (QQuickItem-only): for x-project's widget QLineEdit fields FocusItem is
+    // null, so a FocusItem-gated discard would never fire and the composition
+    // would survive the hide, resurfacing as stale candidates when the panel
+    // reopens.
+    if (d->InputEngine->hasComposition())
+    {
+        d->InputEngine->cancelComposition();
+        if (d->ComposingItem)
+        {
+            d->InputEngine->clearPreeditOnItem(d->ComposingItem);
+        }
+        d->ComposingItem = 0;
+    }
     if (d->FocusItem && d->FocusItem->inputMethodQuery(Qt::ImEnabled).toBool())
     {
-        // Discard the residual pinyin composition before the field loses focus,
-        // so the field's preedit overlay and composing state reset instead of
-        // raw pinyin letters being committed to it as plain English text. The
-        // field still holds focus here, but QGuiApplication::focusObject() is
-        // about to fall through to a non-input object / null that ignores IME
-        // events, so the composition cancel is re-sent to the composing field
-        // directly via clearPreeditOnItem(), mirroring the non-input focus-loss
-        // branch below.
-        if (d->InputEngine->hasComposition())
-        {
-            d->InputEngine->cancelComposition();
-            d->InputEngine->clearPreeditOnItem(d->FocusItem);
-        }
         // if the current focus item accepts input, clear its focus to ensure visual consistency
         d->FocusItem->setFocus(false);
     }
@@ -135,6 +148,22 @@ bool VirtualKeyboardInputContext::isInputPanelVisible() const { return d->Visibl
 
 bool VirtualKeyboardInputContext::isAnimating() const { return false; }
 
+// Whether an arbitrary focus object accepts IME input. QQuickItem and QWidget
+// each declare inputMethodQuery() (plain QObject does not in these Qt builds),
+// so dispatch through the concrete class. Used for non-QQuickItem focus (the
+// widget QLineEdit fields x-project actually composes into), where the raw
+// QObject* is all that is available.
+static bool acceptsInputMethod(QObject* obj)
+{
+    if (!obj)
+        return false;
+    if (QQuickItem* qi = qobject_cast<QQuickItem*>(obj))
+        return qi->inputMethodQuery(Qt::ImEnabled).toBool();
+    if (QWidget* w = qobject_cast<QWidget*>(obj))
+        return w->inputMethodQuery(Qt::ImEnabled).toBool();
+    return false;
+}
+
 void VirtualKeyboardInputContext::setFocusObject(QObject* object)
 {
     static const int NumericInputHints = Qt::ImhPreferNumbers | Qt::ImhDate | Qt::ImhTime | Qt::ImhFormattedNumbersOnly;
@@ -150,32 +179,65 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
         // preedit overlay and the field's composing state (inputMethodComposing)
         // are orphaned and the field is left frozen in "composing".
         //
-        // d->FocusItem is still the composing field (we return before replacing
-        // it below), and QGuiApplication::focusObject() is now null and ignores
-        // IME events. cancelComposition() therefore discards the residual pinyin
-        // (nothing is committed to the field), and clearPreeditOnItem()
-        // re-sends the empty-preedit IME event to the composing field directly,
-        // resetting its preedit overlay and composing state. Mirrors the
-        // non-input focus-loss branch below; the raw pinyin is dropped, not
-        // committed.
-        if (d->InputEngine->hasComposition() && d->FocusItem)
+        // d->ComposingItem is the composing field (recorded in every
+        // setFocusObject() branch, QQuickItem or QWidget). QGuiApplication::focusObject()
+        // is now null and ignores IME events, so cancelComposition() discards the
+        // residual pinyin (nothing is committed to the field), and
+        // clearPreeditOnItem() re-sends the empty-preedit IME event to the
+        // composing field directly, resetting its preedit overlay and composing
+        // state. Mirrors the non-input focus-loss branch below; the raw pinyin
+        // is dropped, not committed.
+        if (d->InputEngine->hasComposition() && d->ComposingItem)
         {
             d->InputEngine->cancelComposition();
-            d->InputEngine->clearPreeditOnItem(d->FocusItem);
+            d->InputEngine->clearPreeditOnItem(d->ComposingItem);
         }
+        d->ComposingItem = 0;
         return;
     }
 
     // The item that had focus before this change. If a pinyin composition is
     // active it is the field whose preedit overlay + composing state we must
-    // reset. Capture it before we (possibly) replace d->FocusItem below, since
-    // we must deliver the "composition cancelled" IME event to it explicitly
-    // (the new focus object is a non-input item that ignores IME events).
-    QObject* composingItem = d->FocusItem;
+    // reset. Capture it before we (possibly) replace d->ComposingItem below,
+    // since we must deliver the "composition cancelled" IME event to it
+    // explicitly (the new focus object may be a non-input item that ignores
+    // IME events).
+    QObject* composingItem = d->ComposingItem;
 
     d->FocusItem = dynamic_cast<QQuickItem*>(object);
     if (!d->FocusItem)
     {
+        // Focus moved to a non-QML object (e.g. a widget QLineEdit -- x-project's
+        // actual input fields). FocusItem is QQuickItem-only and would stay
+        // null, so the discard path keyed on it could never reach this field.
+        bool AcceptsInput = acceptsInputMethod(object);
+        if (!AcceptsInput)
+        {
+            // Focus moved to a non-input object (e.g. a button widget). The
+            // composing field is no longer focused: discard the in-flight
+            // pinyin and close the keyboard (explicit internal request, not an
+            // automatic Qt hide) -- mirroring the non-input QQuickItem branch.
+            if (d->InputEngine->hasComposition() && composingItem)
+            {
+                d->InputEngine->cancelComposition();
+                // cancelComposition() had refreshSnapshot() route the empty-preedit
+                // clear to QGuiApplication::focusObject() -- the non-input object
+                // that just took focus and ignores IME events. Re-send the same
+                // clear to the field that actually holds the preedit so its
+                // overlay and composing state (inputMethodComposing) are reset
+                // too, not just the engine.
+                d->InputEngine->clearPreeditOnItem(composingItem);
+            }
+            d->ComposingItem = 0;
+            requestHide();
+            return;
+        }
+        // Focus moved to a non-QML object that accepts input (a widget
+        // QLineEdit): the QQuickItem FocusItem cannot track it, so record the
+        // raw field as the composing item so the hide/focus-loss discards can
+        // reach it. The composition follows the new focus (preedit re-sent via
+        // QGuiApplication::focusObject()).
+        d->ComposingItem = object;
         return;
     }
 
@@ -203,9 +265,13 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
             // the engine.
             d->InputEngine->clearPreeditOnItem(composingItem);
         }
+        d->ComposingItem = 0;
         requestHide();
         return;
     }
+
+    // The QML input item takes over the composing session.
+    d->ComposingItem = object;
 
     // set the focusItem as parent of InputPanel
     if (QObject* item = inputItem())

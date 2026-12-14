@@ -2,5 +2,6 @@
     <qresource prefix="/">
 <file>main.qml</file>
         <file>smoketest.qml</file>
+        <file>widget_e2e.qml</file>
     </qresource>
 </RCC>

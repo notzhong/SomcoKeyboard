@@ -85,6 +85,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   Qt::Quick
   Qt::Qml
   Qt::QuickPrivate
+  Qt::Widgets
 )
 
 # ---------------------------------------------------------------------------
