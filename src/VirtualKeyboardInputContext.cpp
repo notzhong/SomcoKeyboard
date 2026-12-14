@@ -6,6 +6,10 @@
 #include <QtQuick/qquickitem.h>
 #include <QtQuick/qquickwindow.h>
 #include <QWidget>
+#include <QLineEdit>
+#include <QAbstractSpinBox>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 
 #include "DeclarativeInputEngine.h"
 #include "EnterKeyAction.hpp"
@@ -148,15 +152,37 @@ bool VirtualKeyboardInputContext::isInputPanelVisible() const { return d->Visibl
 
 bool VirtualKeyboardInputContext::isAnimating() const { return false; }
 
+// Whether an object is a text-editing widget (QLineEdit, spin box, plain-text
+// or rich-text edit). These are x-project's real input fields and must always
+// be treated as IME input targets, even though the stripped Qt build reports
+// inputMethodQuery(Qt::ImEnabled) == false for them (verified by probe: 0 for
+// both shown and hidden QLineEdits).
+static bool isTextWidget(QObject* obj)
+{
+    if (QLineEdit* le = qobject_cast<QLineEdit*>(obj))
+        return true;
+    if (QAbstractSpinBox* sb = qobject_cast<QAbstractSpinBox*>(obj))
+        return true;
+    if (QPlainTextEdit* pe = qobject_cast<QPlainTextEdit*>(obj))
+        return true;
+    if (QTextEdit* te = qobject_cast<QTextEdit*>(obj))
+        return true;
+    return false;
+}
+
 // Whether an arbitrary focus object accepts IME input. QQuickItem and QWidget
 // each declare inputMethodQuery() (plain QObject does not in these Qt builds),
-// so dispatch through the concrete class. Used for non-QQuickItem focus (the
-// widget QLineEdit fields x-project actually composes into), where the raw
-// QObject* is all that is available.
+// so dispatch through the concrete class. Text-editing widgets are always
+// accepted as input targets regardless of (broken) ImEnabled; other objects
+// fall back to ImEnabled. Used for non-QQuickItem focus (the widget QLineEdit
+// fields x-project actually composes into), where the raw QObject* is all that
+// is available.
 static bool acceptsInputMethod(QObject* obj)
 {
     if (!obj)
         return false;
+    if (isTextWidget(obj))
+        return true;
     if (QQuickItem* qi = qobject_cast<QQuickItem*>(obj))
         return qi->inputMethodQuery(Qt::ImEnabled).toBool();
     if (QWidget* w = qobject_cast<QWidget*>(obj))
@@ -233,10 +259,22 @@ void VirtualKeyboardInputContext::setFocusObject(QObject* object)
             return;
         }
         // Focus moved to a non-QML object that accepts input (a widget
-        // QLineEdit): the QQuickItem FocusItem cannot track it, so record the
+        // QLineEdit). The old composing field is no longer focused, so its
+        // in-flight pinyin must be discarded: otherwise the old field keeps a
+        // residual marked preedit + frozen composing state (BUG 1) and the stale
+        // rime composition leaks into the new field. cancelComposition() clears
+        // the engine and re-sends an empty preedit to QGuiApplication::focusObject()
+        // (the new field); clearPreeditOnItem() re-sends that empty-preedit clear
+        // to the old field directly, resetting its preedit overlay + composing
+        // state. Raw pinyin is dropped, not committed.
+        if (d->InputEngine->hasComposition() && composingItem)
+        {
+            d->InputEngine->cancelComposition();
+            d->InputEngine->clearPreeditOnItem(composingItem);
+        }
+        // The QQuickItem FocusItem cannot track a widget field, so record the
         // raw field as the composing item so the hide/focus-loss discards can
-        // reach it. The composition follows the new focus (preedit re-sent via
-        // QGuiApplication::focusObject()).
+        // reach it.
         d->ComposingItem = object;
         return;
     }

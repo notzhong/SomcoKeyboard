@@ -76,6 +76,29 @@ target_link_libraries(SomcoKeyboard_widget_e2e PRIVATE
   Qt::Quick
 )
 
+# --- widget-based e2e: password field focus loss (BUG 1) + Chinese in
+# --- password (BUG 2) ----------------------------------------------------------
+# x-project login: username QLineEdit -> password QLineEdit (Password echo mode).
+# (1) Focus username, compose pinyin, move focus to password: username must
+#     have no residual composition/preedit/typed-pinyin and the IM stays usable
+#     for the password field. (2) Password must never accept a Chinese commit.
+# (3) Sanity: a normal field still accepts Chinese.
+# These asserts are RED on the pre-fix build, GREEN after. Run:
+#   QT_QPA_PLATFORM=offscreen ./bin/SomcoKeyboard_focus_password_e2e
+if(QT_VERSION_MAJOR EQUAL 6)
+  qt_add_executable(SomcoKeyboard_focus_password_e2e WIN32 MACOSX_BUNDLE
+                    focus_password_e2e.cpp qml.qrc icons/icons.qrc)
+else()
+  add_executable(SomcoKeyboard_focus_password_e2e WIN32 MACOSX_BUNDLE
+                 focus_password_e2e.cpp qml.qrc icons/icons.qrc)
+endif()
+target_compile_definitions(SomcoKeyboard_focus_password_e2e PRIVATE QT_DEPRECATED_WARNINGS)
+target_link_libraries(SomcoKeyboard_focus_password_e2e PRIVATE
+  Qt::Core
+  Qt::Gui
+  Qt::Widgets
+  Qt::Quick
+)
 target_compile_definitions(${PROJECT_NAME} PRIVATE QT_DEPRECATED_WARNINGS)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

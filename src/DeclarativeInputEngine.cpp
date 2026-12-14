@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
+#include <QWidget>
 #include <QTextCharFormat>
 #include <QTimer>
 #include <qquickitem.h>
@@ -110,6 +111,46 @@ static bool sendCommitToItem(const QString& text, QObject* item = nullptr)
     return QCoreApplication::sendEvent(target, &commitEvent);
 }
 
+
+// Whether the focus target is a password/sensitive field, per the widget's
+// Qt::InputMethodHints (ImhHiddenText | ImhSensitiveData). x-project's real
+// input fields are widget QLineEdits, so the raw QObject* must be dispatched
+// through the concrete class (QQuickItem and QWidget each declare
+// inputMethodQuery(); a bare QObject does not in these builds). This queries
+// the actual widget rather than the QQuickItem-only d->FocusItem, which is
+// null for widget fields.
+static bool isPasswordField(QObject* obj)
+{
+    if (!obj)
+        return false;
+    if (QQuickItem* qi = qobject_cast<QQuickItem*>(obj))
+    {
+        Qt::InputMethodHints hints(qi->inputMethodQuery(Qt::ImHints).toInt());
+        return (hints & (Qt::ImhHiddenText | Qt::ImhSensitiveData)) != 0;
+    }
+    if (QWidget* w = qobject_cast<QWidget*>(obj))
+    {
+        Qt::InputMethodHints hints(w->inputMethodQuery(Qt::ImHints).toInt());
+        return (hints & (Qt::ImhHiddenText | Qt::ImhSensitiveData)) != 0;
+    }
+    return false;
+}
+
+// True if `text` contains any CJK ideograph, matching the e2e hasCjk() ranges
+// (main CJK block + extension A + compatibility). This is the gate that keeps
+// committed Chinese candidates out of password fields. QChar::unicode() is 16-
+// bit, so the 0x20000+ range is a no-op but is kept for parity with the test.
+static bool textContainsCjk(const QString& text)
+{
+    for (int i = 0; i < text.length(); ++i)
+    {
+        const int u = text.at(i).unicode();
+        if ((u >= 0x4e00 && u <= 0x9fff) || (u >= 0x3400 && u <= 0x4dbf)
+            || (u >= 0xf900 && u <= 0xfa8e) || (u >= 0x20000 && u <= 0x2ffff))
+            return true;
+    }
+    return false;
+}
 /**
  * Private data class
  */
@@ -254,12 +295,20 @@ bool DeclarativeInputEngine::virtualKeyClick(Qt::Key key, const QString& text, Q
 
 bool DeclarativeInputEngine::commitText(const QString& text)
 {
-    QInputMethodEvent commitEvent{QString(), QList<QInputMethodEvent::Attribute>()};
-    commitEvent.setCommitString(text);
-
-    QObject *target = QGuiApplication::focusObject();
+    QObject* target = QGuiApplication::focusObject();
     if (!target)
         return false;
+
+    // Reject committed CJK candidates in password/sensitive fields (BUG 2).
+    // Full-width punctuation and newlines are non-CJK and pass through, so
+    // only genuine Chinese commits are blocked. The target is a raw QObject
+    // (a widget QLineEdit in x-project); the concrete class dispatch is in
+    // isPasswordField().
+    if (isPasswordField(target) && textContainsCjk(text))
+        return false;
+
+    QInputMethodEvent commitEvent{QString(), QList<QInputMethodEvent::Attribute>()};
+    commitEvent.setCommitString(text);
 
     return QCoreApplication::sendEvent(target, &commitEvent);
 }
